@@ -1,54 +1,98 @@
-import { FastifyInstance } from 'fastify';
-import { PartnerSchema } from '../partner.schema';
-import { PartnerService } from '../services/partner.service';
-import { PartnerRepository } from '../repositories/partner.repository';
+import { type FastifyInstance } from 'fastify'
+import { prisma } from '@/config/database'
+import { authenticate } from '@/shared/middleware/authenticate'
+import { authorize } from '@/shared/middleware/authorize'
+import { UserRoles } from '@/shared/types/common'
+import { sendCreated, sendNoContent, sendPaginated, sendSuccess } from '@/shared/utils/response'
+import {
+  CreatePartnerSchema,
+  ListPartnerQuerySchema,
+  UpdatePartnerSchema,
+} from '../partner.schema'
+import { PartnerRepository } from '../repositories/partner.repository'
+import { PartnerService } from '../services/partner.service'
 
-export async function partnerRoutes(fastify: FastifyInstance) {
-  const repository = new PartnerRepository();
-  const service = new PartnerService(repository);
+// =============================================================================
+// Rotas de parceiros
+// =============================================================================
+//
+// Autenticacao obrigatoria em todas as rotas; o usuario e a empresa vem do
+// JWT, nunca do body. Erros de validacao e de negocio sao tratados pelo
+// error-handler global (422/404/409), sem try/catch local que devolva 400.
+// =============================================================================
 
-  fastify.post('/', async (request, reply) => {
-    try {
-      const data = PartnerSchema.parse(request.body);
-      const { userId, companyId } = request.user as any;
-      const partner = await service.createPartner(userId, companyId, data);
-      return reply.status(201).send(partner);
-    } catch (error: any) {
-      return reply.status(400).send({ error: error.message });
-    }
-  });
+export async function partnerRoutes(fastify: FastifyInstance): Promise<void> {
+  const repository = new PartnerRepository(prisma)
+  const service = new PartnerService(repository)
 
-  fastify.get('/', async (request) => {
-    const { companyId } = request.user as any;
-    const { page = 1, limit = 20, ...filters } = request.query as any;
-    const skip = (page - 1) * limit;
-    
-    const result = await service.listPartners(companyId, filters, skip, limit);
-    return {
-      data: result.data,
-      total: result.total,
-      page,
-      limit,
-      totalPages: Math.ceil(result.total / limit),
-    };
-  });
+  fastify.post(
+    '/',
+    {
+      preHandler: [
+        authenticate,
+        authorize([
+          UserRoles.SUPER_ADMIN,
+          UserRoles.ADMIN,
+          UserRoles.OPERATOR,
+          UserRoles.MEDICAL_PARTNER,
+          UserRoles.CLINIC_PARTNER,
+        ]),
+      ],
+    },
+    async (request, reply) => {
+      const data = CreatePartnerSchema.parse(request.body)
+      const partner = await service.createPartner(
+        request.user!.id,
+        request.user!.companyId,
+        data,
+      )
+      return sendCreated(reply, partner, 'Parceiro criado com sucesso')
+    },
+  )
 
-  fastify.patch('/:id', async (request, reply) => {
-    try {
-      const { id } = request.params as any;
-      const { userId, companyId } = request.user as any;
-      const data = request.body as any;
-      const partner = await service.updatePartner(userId, companyId, id, data);
-      return partner;
-    } catch (error: any) {
-      return reply.status(400).send({ error: error.message });
-    }
-  });
+  fastify.get(
+    '/',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const query = ListPartnerQuerySchema.parse(request.query)
+      const result = await service.listPartners(request.user!.companyId, query)
+      return sendPaginated(reply, result)
+    },
+  )
 
-  fastify.delete('/:id', async (request, reply) => {
-    const { id } = request.params as any;
-    const { userId, companyId } = request.user as any;
-    await service.deletePartner(userId, companyId, id);
-    return reply.status(204).send();
-  });
+  fastify.patch(
+    '/:id',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      const data = UpdatePartnerSchema.parse(request.body)
+      const partner = await service.updatePartner(
+        request.user!.id,
+        request.user!.companyId,
+        id,
+        data,
+      )
+      return sendSuccess(reply, partner, 'Parceiro atualizado com sucesso')
+    },
+  )
+
+  fastify.delete(
+    '/:id',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN]),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      await service.deletePartner(request.user!.id, request.user!.companyId, id)
+      return sendNoContent(reply)
+    },
+  )
 }

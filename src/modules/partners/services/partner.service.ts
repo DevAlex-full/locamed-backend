@@ -1,60 +1,117 @@
-import { Partner, CreatePartnerData, UpdatePartnerData } from '../partner.schema';
-import { IPartnerRepository } from '../repositories/partner.repository';
-import { auditService as defaultAuditService } from '@/modules/audit/audit.service';
+import { ConflictError, NotFoundError } from '@/shared/errors'
+import type { PaginatedResult } from '@/shared/types/common'
+import { auditService as defaultAuditService } from '@/modules/audit/audit.service'
+import type { PartnerRepository } from '../repositories/partner.repository'
+import type {
+  CreatePartnerData,
+  ListPartnerQuery,
+  PartnerDto,
+  UpdatePartnerData,
+} from '../partner.schema'
+
+// =============================================================================
+// Servico de parceiros
+// =============================================================================
+//
+// O parceiro pertence ao usuario autenticado e a empresa dele. Um mesmo
+// usuario nao pode ter dois cadastros de parceiro, e o codigo de indicacao
+// nao pode se repetir dentro da empresa.
+// =============================================================================
 
 export class PartnerService {
   constructor(
-    private repository: IPartnerRepository,
-    private auditService = defaultAuditService
+    private readonly repository: PartnerRepository,
+    private readonly audit = defaultAuditService,
   ) {}
 
-  async createPartner(userId: string, companyId: string, data: CreatePartnerData): Promise<Partner> {
-    const partner = await this.repository.create({
-      ...data,
-      company_id: companyId,
-      user_id: userId,
-    });
+  async createPartner(
+    userId: string,
+    companyId: string,
+    data: CreatePartnerData,
+  ): Promise<PartnerDto> {
+    const existingForUser = await this.repository.findByUserId(userId)
+    if (existingForUser) {
+      throw new ConflictError('Este usuario ja possui um cadastro de parceiro.')
+    }
 
-    await this.auditService.log({
+    const existingCode = await this.repository.findByReferralCode(
+      data.referral_code,
+      companyId,
+    )
+    if (existingCode) {
+      throw new ConflictError('Este codigo de indicacao ja esta em uso na empresa.')
+    }
+
+    const partner = await this.repository.create(companyId, userId, data)
+
+    await this.audit.log({
       userId,
       companyId,
       action: 'CREATE',
       entity: 'Partner',
       entityId: partner.id,
-      newValues: partner as unknown as Record<string, unknown>,
-    });
+      newValues: { name: partner.name, referral_code: partner.referral_code },
+    })
 
-    return partner;
+    return partner
   }
 
-  async updatePartner(userId: string, companyId: string, id: string, data: UpdatePartnerData): Promise<Partner> {
-    const partner = await this.repository.update(id, companyId, data);
+  async updatePartner(
+    userId: string,
+    companyId: string,
+    id: string,
+    data: UpdatePartnerData,
+  ): Promise<PartnerDto> {
+    const existing = await this.repository.findById(id, companyId)
+    if (!existing) throw new NotFoundError('Parceiro')
 
-    await this.auditService.log({
+    const partner = await this.repository.update(id, companyId, data)
+    if (!partner) throw new NotFoundError('Parceiro')
+
+    await this.audit.log({
       userId,
       companyId,
       action: 'UPDATE',
       entity: 'Partner',
       entityId: id,
-      newValues: partner as unknown as Record<string, unknown>,
-    });
+      newValues: data,
+    })
 
-    return partner;
+    return partner
   }
 
-  async listPartners(companyId: string, filters: any, skip: number, take: number) {
-    return await this.repository.list(companyId, filters, skip, take);
+  async listPartners(
+    companyId: string,
+    query: ListPartnerQuery,
+  ): Promise<PaginatedResult<PartnerDto>> {
+    const { data, total } = await this.repository.list(
+      companyId,
+      { active: query.active, type: query.type },
+      (query.page - 1) * query.limit,
+      query.limit,
+    )
+
+    return {
+      data,
+      total,
+      page: query.page,
+      limit: query.limit,
+      totalPages: Math.ceil(total / query.limit),
+    }
   }
 
   async deletePartner(userId: string, companyId: string, id: string): Promise<void> {
-    await this.repository.softDelete(id, companyId);
+    const existing = await this.repository.findById(id, companyId)
+    if (!existing) throw new NotFoundError('Parceiro')
 
-    await this.auditService.log({
+    await this.repository.softDelete(id, companyId)
+
+    await this.audit.log({
       userId,
       companyId,
       action: 'DELETE',
       entity: 'Partner',
       entityId: id,
-    });
+    })
   }
 }
