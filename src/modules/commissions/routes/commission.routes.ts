@@ -1,50 +1,76 @@
-import { FastifyInstance } from 'fastify';
-import { CommissionSchema } from '../commission.schema';
-import { CommissionService } from '../services/commission.service';
-import { CommissionRepository } from '../repositories/commission.repository';
+import { type FastifyInstance } from 'fastify'
+import { prisma } from '@/config/database'
+import { authenticate } from '@/shared/middleware/authenticate'
+import { authorize } from '@/shared/middleware/authorize'
+import { UserRoles } from '@/shared/types/common'
+import { sendCreated, sendPaginated, sendSuccess } from '@/shared/utils/response'
+import {
+  CreateCommissionSchema,
+  ListCommissionQuerySchema,
+  PayCommissionSchema,
+} from '../commission.schema'
+import { CommissionRepository } from '../repositories/commission.repository'
+import { CommissionService } from '../services/commission.service'
 
-export async function commissionRoutes(fastify: FastifyInstance) {
-  const repository = new CommissionRepository();
-  const service = new CommissionService(repository);
+// =============================================================================
+// Rotas de comissoes
+// =============================================================================
+//
+// Todas autenticadas. O valor da comissao e calculado no servidor; o cliente
+// envia apenas parceiro/reserva. Erros seguem o error-handler global.
+// =============================================================================
 
-  fastify.post('/', async (request, reply) => {
-    try {
-      const data = CommissionSchema.parse(request.body);
-      const { userId, companyId } = request.user as AuthenticatedUser;
-      const commission = await service.calculateAndCreate(userId, companyId, data);
-      return reply.status(201).send(commission);
-    } catch (error: any) {
-      return reply.status(400).send({ error: error.message });
-    }
-  });
+export async function commissionRoutes(fastify: FastifyInstance): Promise<void> {
+  const repository = new CommissionRepository(prisma)
+  const service = new CommissionService(repository)
 
-  fastify.get('/', async (request) => {
-    const { companyId } = request.user as AuthenticatedUser;
-    const { page = 1, limit = 20, ...filters } = request.query as any;
-    const skip = (page - 1) * limit;
-    
-    const result = await service.listByCompany(companyId, filters, skip, limit);
-    return {
-      data: result.data,
-      total: result.total,
-      page,
-      limit,
-      totalPages: Math.ceil(result.total / limit),
-    };
-  });
+  fastify.post(
+    '/',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
+    async (request, reply) => {
+      const data = CreateCommissionSchema.parse(request.body)
+      const commission = await service.calculateAndCreate(
+        request.user!.id,
+        request.user!.companyId,
+        data,
+      )
+      return sendCreated(reply, commission, 'Comissao calculada com sucesso')
+    },
+  )
 
-  fastify.patch('/:id/pay', async (request, reply) => {
-    try {
-      const { id } = request.params as any;
-      const { userId, companyId } = request.user as AuthenticatedUser;
-      const { paymentDate } = request.body as any;
-      
-      if (!paymentDate) return reply.status(400).send({ error: 'paymentDate is required' });
-      
-      const commission = await service.markAsPaid(userId, companyId, id, new Date(paymentDate));
-      return commission;
-    } catch (error: any) {
-      return reply.status(400).send({ error: error.message });
-    }
-  });
+  fastify.get(
+    '/',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const query = ListCommissionQuerySchema.parse(request.query)
+      const result = await service.listByCompany(request.user!.companyId, query)
+      return sendPaginated(reply, result)
+    },
+  )
+
+  fastify.patch(
+    '/:id/pay',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN]),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      const { paymentDate } = PayCommissionSchema.parse(request.body ?? {})
+      const commission = await service.markAsPaid(
+        request.user!.id,
+        request.user!.companyId,
+        id,
+        paymentDate ? new Date(paymentDate) : new Date(),
+      )
+      return sendSuccess(reply, commission, 'Comissao marcada como paga')
+    },
+  )
 }
