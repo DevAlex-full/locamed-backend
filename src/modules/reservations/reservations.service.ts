@@ -165,13 +165,22 @@ const reservation = await prisma.$transaction(async (tx) => {
         tx,
       )
 
-      await financialService.createTransaction(actor.id, companyId, {
-        reservationId: createdReservation.id,
-        type: 'charge',
-        amount: finalAmount,
-        dueDate: new Date(new Date().getTime() + 7 * 24 * 60 * 60 * 1000), // Default 7 days
-        description: `Cobrança da reserva ${createdReservation.id} - Poltrona ${chair.code}`,
-      })
+      // A cobrança participa da MESMA transação da reserva: se falhar, a
+      // reserva não é confirmada (evita reserva sem lançamento financeiro).
+      await financialService.createTransaction(
+        actor.id,
+        companyId,
+        {
+          reservationId: createdReservation.id,
+          type: 'charge',
+          amount: finalAmount.toFixed(2),
+          // Vencimento padrão de 7 dias, no formato YYYY-MM-DD exigido pelo schema.
+          dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+          description: `Cobrança da reserva ${createdReservation.id} - Poltrona ${chair.code}`,
+          metadata: {},
+        },
+        tx,
+      )
 
       await tx.chair.update({
         where: { id: body.chairId },

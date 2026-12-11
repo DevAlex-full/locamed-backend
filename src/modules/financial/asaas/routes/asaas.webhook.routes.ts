@@ -1,43 +1,36 @@
-import { FastifyInstance } from 'fastify';
-import { AsaasWebhookPayload } from '../types/asaas.types';
-import { AsaasWebhookService } from '../services/asaas.webhook.service';
-import { FinancialService } from '../../services/financial.service';
-import { FinancialRepository } from '../../repositories/financial.repository';
-import { prisma } from '@/config/database';
-import { z } from 'zod';
+import { type FastifyPluginCallback } from 'fastify'
+import { prisma } from '@/config/database'
+import { UnauthorizedError } from '@/shared/errors'
+import { sendSuccess } from '@/shared/utils/response'
+import { AsaasWebhookSchema } from '../types/asaas.types'
+import { AsaasWebhookService } from '../services/asaas.webhook.service'
+import { FinancialService } from '../../services/financial.service'
+import { FinancialRepository } from '../../repositories/financial.repository'
 
-const AsaasWebhookSchema = z.object({
-  event: z.string(),
-  payment: z.object({
-    id: z.string(),
-    value: z.number(),
-  }).optional(),
-});
+// Plugin com callback `done()`: o Fastify/avvio aguarda a promessa retornada ou
+// a chamada de `done()`. Uma função síncrona que retorna `void` sem `done()`
+// nunca sinaliza o término e trava `app.ready()`.
+export const asaasWebhookRoutes: FastifyPluginCallback = (app, _opts, done) => {
+  const financialRepo = new FinancialRepository(prisma)
+  const financialService = new FinancialService(financialRepo)
+  const service = new AsaasWebhookService(financialService)
 
-export async function asaasWebhookRoutes(fastify: FastifyInstance) {
-  const financialRepo = new FinancialRepository(prisma);
-  const financialService = new FinancialService(financialRepo);
-  const service = new AsaasWebhookService(financialService);
+  app.post('/', async (request, reply) => {
+    const headerToken = request.headers['asaas-webhook-token']
+    const token = Array.isArray(headerToken) ? headerToken[0] : headerToken
 
-  fastify.post('/', async (request, reply) => {
-    try {
-      const token = request.headers['asaas-webhook-token'] as string;
-      const isValid = await service.validateToken(token);
-      
-      if (!isValid) {
-        return reply.status(401).send({ error: 'Invalid webhook token' });
-      }
-
-      const payload = AsaasWebhookSchema.parse(request.body) as AsaasWebhookPayload;
-      
-      const systemUser = '00000000-0000-0000-0000-000000000000';
-      const companyId = '00000000-0000-0000-0000-000000000000';
-
-      await service.process(payload, systemUser, companyId);
-      
-      return reply.status(200).send({ received: true });
-    } catch (error: any) {
-      return reply.status(400).send({ error: error.message });
+    if (!service.validateToken(token)) {
+      throw new UnauthorizedError('Token de webhook inválido')
     }
-  });
+
+    const payload = AsaasWebhookSchema.parse(request.body)
+
+    // Não há usuário autenticado nem empresa no payload. O usuário de sistema é
+    // null e o tenant é derivado da transação localizada pelo Asaas ID.
+    await service.process(payload, null)
+
+    return sendSuccess(reply, { received: true })
+  })
+
+  done()
 }

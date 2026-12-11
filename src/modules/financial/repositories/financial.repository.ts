@@ -1,59 +1,144 @@
-import { PrismaClient, TransactionStatus } from '@prisma/client'
-import { FinancialTransaction, FinancialTransactionFilters } from '../financial.schema'
+import {
+  Prisma,
+  type FinancialTransaction,
+  type PrismaClient,
+  type TransactionStatus,
+} from '@prisma/client'
+import { prisma } from '@/config/database'
+import { buildScopedWhere } from '@/shared/utils/filters'
+import type { FinancialTransactionFilters } from '../financial.schema'
+
+type FinancialDbClient = PrismaClient | Prisma.TransactionClient
 
 export interface IFinancialRepository {
-  create(data: any): Promise<FinancialTransaction>
-  findById(id: string, companyId: string): Promise<FinancialTransaction | null>
-  findByReservation(reservationId: string, companyId: string): Promise<FinancialTransaction[]>
-  updateStatus(id: string, companyId: string, status: TransactionStatus, paidAt?: Date): Promise<FinancialTransaction>
-  list(filters: FinancialTransactionFilters, skip: number, take: number): Promise<{ data: FinancialTransaction[]; total: number }>
+  create(
+    data: Prisma.FinancialTransactionUncheckedCreateInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction>
+  findById(
+    id: string,
+    companyId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null>
+  findByAsaasId(
+    asaasId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null>
+  findActiveCharge(
+    reservationId: string,
+    companyId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null>
+  updateStatus(
+    id: string,
+    companyId: string,
+    from: TransactionStatus,
+    to: TransactionStatus,
+    paidAt: Date | null,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null>
+  list(
+    companyId: string,
+    filters: FinancialTransactionFilters,
+    skip: number,
+    take: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ data: FinancialTransaction[]; total: number }>
 }
 
 export class FinancialRepository implements IFinancialRepository {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private readonly db: FinancialDbClient = prisma) {}
 
-  async create(data: any): Promise<FinancialTransaction> {
-    return this.prisma.financialTransaction.create({
-      data,
-    }) as Promise<FinancialTransaction>
+  private client(tx?: Prisma.TransactionClient): FinancialDbClient {
+    return tx ?? this.db
   }
 
-  async findById(id: string, companyId: string): Promise<FinancialTransaction | null> {
-    return this.prisma.financialTransaction.findFirst({
+  async create(
+    data: Prisma.FinancialTransactionUncheckedCreateInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction> {
+    return this.client(tx).financialTransaction.create({ data })
+  }
+
+  async findById(
+    id: string,
+    companyId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null> {
+    return this.client(tx).financialTransaction.findFirst({
       where: { id, company_id: companyId },
-    }) as Promise<FinancialTransaction | null>
+    })
   }
 
-  async findByReservation(reservationId: string, companyId: string): Promise<FinancialTransaction[]> {
-    return this.prisma.financialTransaction.findMany({
-      where: { reservation_id: reservationId, company_id: companyId },
-      orderBy: { created_at: 'desc' },
-    }) as Promise<FinancialTransaction[]>
+  async findByAsaasId(
+    asaasId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null> {
+    return this.client(tx).financialTransaction.findFirst({
+      where: { asaas_id: asaasId },
+    })
   }
 
-  async updateStatus(id: string, companyId: string, status: TransactionStatus, paidAt?: Date): Promise<FinancialTransaction> {
-    return this.prisma.financialTransaction.update({
-      where: { id, company_id: companyId },
-      data: { status, paid_at: paidAt },
-    }) as Promise<FinancialTransaction>
+  async findActiveCharge(
+    reservationId: string,
+    companyId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null> {
+    return this.client(tx).financialTransaction.findFirst({
+      where: {
+        company_id: companyId,
+        reservation_id: reservationId,
+        type: 'charge',
+        status: { in: ['pending', 'processing', 'paid'] },
+      },
+    })
   }
 
-  async list(filters: FinancialTransactionFilters, skip: number, take: number): Promise<{ data: FinancialTransaction[]; total: number }> {
-    const where: any = { company_id: filters.companyId }
-    if (filters.status) where.status = filters.status
-    if (filters.type) where.type = filters.type
-    if (filters.reservationId) where.reservation_id = filters.reservationId
+  async updateStatus(
+    id: string,
+    companyId: string,
+    from: TransactionStatus,
+    to: TransactionStatus,
+    paidAt: Date | null,
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction | null> {
+    const result = await this.client(tx).financialTransaction.updateMany({
+      where: { id, company_id: companyId, status: from },
+      data: { status: to, paid_at: paidAt },
+    })
+
+    if (result.count === 0) {
+      return null
+    }
+
+    return this.findById(id, companyId, tx)
+  }
+
+  async list(
+    companyId: string,
+    filters: FinancialTransactionFilters,
+    skip: number,
+    take: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ data: FinancialTransaction[]; total: number }> {
+    const baseWhere: Prisma.FinancialTransactionWhereInput = {
+      ...(filters.status !== undefined && { status: filters.status }),
+      ...(filters.type !== undefined && { type: filters.type }),
+      ...(filters.reservationId !== undefined && { reservation_id: filters.reservationId }),
+    }
+    const where = buildScopedWhere(companyId, baseWhere)
+    const client = this.client(tx)
 
     const [data, total] = await Promise.all([
-      this.prisma.financialTransaction.findMany({
+      client.financialTransaction.findMany({
         where,
         skip,
         take,
         orderBy: { due_date: 'asc' },
       }),
-      this.prisma.financialTransaction.count({ where }),
+      client.financialTransaction.count({ where }),
     ])
 
-    return { data: data as FinancialTransaction[], total }
+    return { data, total }
   }
 }

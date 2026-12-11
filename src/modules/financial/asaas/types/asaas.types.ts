@@ -43,15 +43,18 @@ export interface IAsaasAdapter {
 
 import { z } from 'zod';
 
+// Contrato do webhook validado na rota. Só os campos consumidos pela
+// confirmação são exigidos: o Asaas envia muitos outros campos e eventos sem
+// cobrança (ex.: CUSTOMER_CREATED) precisam ser aceitos e ignorados, não
+// rejeitados com 422.
 export const AsaasWebhookSchema = z.object({
   event: z.string(),
-  payment: z.object({
-    id: z.string(),
-    value: z.coerce.number(),
-    status: z.string(),
-    paymentMethod: z.string(),
-    dueDate: z.string(),
-  }),
+  payment: z
+    .object({
+      id: z.string(),
+      value: z.coerce.number(),
+    })
+    .optional(),
 });
 
 export type AsaasWebhookPayload = z.infer<typeof AsaasWebhookSchema>;
