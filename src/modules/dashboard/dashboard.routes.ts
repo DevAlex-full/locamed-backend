@@ -1,4 +1,4 @@
-import { type FastifyInstance } from 'fastify'
+import { type FastifyPluginCallback } from 'fastify'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
 import { UserRoles } from '@/shared/types/common'
@@ -13,7 +13,7 @@ import { getDashboardStats } from './controllers/dashboard.controller'
 // body, da query ou de um header.
 // =============================================================================
 
-export async function dashboardRoutes(fastify: FastifyInstance): Promise<void> {
+export const dashboardRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
   fastify.get(
     '/stats',
     {
@@ -24,4 +24,6 @@ export async function dashboardRoutes(fastify: FastifyInstance): Promise<void> {
     },
     getDashboardStats,
   )
+
+  done()
 }

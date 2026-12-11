@@ -1,4 +1,4 @@
-import { type FastifyInstance } from 'fastify'
+import { type FastifyPluginCallback } from 'fastify'
 import { prisma } from '@/config/database'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
@@ -20,7 +20,7 @@ import { CommissionService } from '../services/commission.service'
 // envia apenas parceiro/reserva. Erros seguem o error-handler global.
 // =============================================================================
 
-export async function commissionRoutes(fastify: FastifyInstance): Promise<void> {
+export const commissionRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
   const repository = new CommissionRepository(prisma)
   const service = new CommissionService(repository)
 
@@ -73,4 +73,6 @@ export async function commissionRoutes(fastify: FastifyInstance): Promise<void> 
       return sendSuccess(reply, commission, 'Comissao marcada como paga')
     },
   )
+
+  done()
 }

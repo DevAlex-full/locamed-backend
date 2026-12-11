@@ -1,4 +1,4 @@
-import { type FastifyInstance } from 'fastify'
+import { type FastifyPluginCallback } from 'fastify'
 import { prisma } from '@/config/database'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
@@ -21,7 +21,7 @@ import { PartnerService } from '../services/partner.service'
 // error-handler global (422/404/409), sem try/catch local que devolva 400.
 // =============================================================================
 
-export async function partnerRoutes(fastify: FastifyInstance): Promise<void> {
+export const partnerRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
   const repository = new PartnerRepository(prisma)
   const service = new PartnerService(repository)
 
@@ -95,4 +95,6 @@ export async function partnerRoutes(fastify: FastifyInstance): Promise<void> {
       return sendNoContent(reply)
     },
   )
+
+  done()
 }

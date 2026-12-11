@@ -1,4 +1,4 @@
-import { type FastifyInstance } from 'fastify'
+import { type FastifyPluginCallback } from 'fastify'
 import { prisma } from '@/config/database'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
@@ -16,7 +16,7 @@ import { AvailabilityService } from '../services/availability.service'
 // apenas `/`, portanto o endpoint real e `GET /availability?start&end&chairId`.
 // =============================================================================
 
-export async function availabilityRoutes(fastify: FastifyInstance): Promise<void> {
+export const availabilityRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
   const repository = new AvailabilityRepository(prisma)
   const service = new AvailabilityService(repository)
 
@@ -41,4 +41,6 @@ export async function availabilityRoutes(fastify: FastifyInstance): Promise<void
       return sendSuccess(reply, calendar)
     },
   )
+
+  done()
 }

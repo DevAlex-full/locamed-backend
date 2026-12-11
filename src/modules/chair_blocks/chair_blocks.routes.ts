@@ -1,4 +1,4 @@
-import { type FastifyInstance } from 'fastify'
+import { type FastifyPluginCallback } from 'fastify'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
 import { UserRoles } from '@/shared/types/common'
@@ -18,7 +18,7 @@ import {
 // devolve o registro resolvido — nenhum dado historico e apagado.
 // =============================================================================
 
-export async function chairBlockRoutes(fastify: FastifyInstance): Promise<void> {
+export const chairBlockRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
   fastify.post(
     '/',
     {
@@ -78,4 +78,6 @@ export async function chairBlockRoutes(fastify: FastifyInstance): Promise<void> 
       return sendSuccess(reply, block, 'Bloqueio resolvido com sucesso')
     },
   )
+
+  done()
 }
