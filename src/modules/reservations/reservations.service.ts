@@ -132,7 +132,7 @@ const reservation = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT id FROM chairs WHERE id = ${body.chairId} FOR UPDATE`;
 
       const blockRepo = new ChairBlockRepository(tx)
-      const hasBlock = await blockRepo.hasOverlap(body.chairId, startDate, endDate, tx)
+      const hasBlock = await blockRepo.hasOverlap(companyId, body.chairId, startDate, endDate, tx)
       if (hasBlock) {
         throw new ConflictError(
           `A poltrona ${chair.code} possui um bloqueio de manutenção ou administrativo no período informado.`

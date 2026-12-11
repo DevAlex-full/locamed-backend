@@ -1,31 +1,51 @@
 import { z } from 'zod'
 
-export const ChairBlockSchema = z.object({
-  company_id: z.string().uuid(),
-  chair_id: z.string().uuid(),
-  type: z.enum(['maintenance', 'sanitization', 'manual', 'administrative']),
-  reason: z.string().min(3),
-  blocked_by: z.string().uuid(),
-  start_date: z.string().transform(val => new Date(val)),
-  end_date: z.string().transform(val => new Date(val)),
-  resolved_at: z.string().nullable().transform(val => val ? new Date(val) : null),
-  resolved_by: z.string().uuid().nullable(),
-  notes: z.string().nullable(),
+// =============================================================================
+// Schemas do modulo de bloqueios de poltrona
+// =============================================================================
+//
+// `company_id` e `blocked_by` NUNCA vem do body: sao derivados da sessao
+// autenticada (request.user.companyId / request.user.id).
+// As datas aceitam tanto ISO completo quanto `YYYY-MM-DD` (input type=date).
+// =============================================================================
+
+const dateString = z
+  .string()
+  .refine((value) => !Number.isNaN(new Date(value).getTime()), {
+    message: 'Data invalida. Use ISO 8601 ou YYYY-MM-DD.',
+  })
+
+export const ChairBlockTypeEnum = z.enum([
+  'maintenance',
+  'sanitization',
+  'manual',
+  'administrative',
+])
+
+export const CreateChairBlockSchema = z
+  .object({
+    chairId: z.string().uuid('Poltrona invalida'),
+    type: ChairBlockTypeEnum,
+    reason: z.string().min(3, 'Informe um motivo com pelo menos 3 caracteres').max(2000),
+    startDate: dateString,
+    endDate: dateString,
+    notes: z.string().max(2000).nullish(),
+  })
+  .refine((data) => new Date(data.endDate) >= new Date(data.startDate), {
+    message: 'A data final deve ser igual ou posterior a data inicial.',
+    path: ['endDate'],
+  })
+
+export type CreateChairBlockBody = z.infer<typeof CreateChairBlockSchema>
+
+export const ListChairBlockQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+  type: ChairBlockTypeEnum.optional(),
 })
 
-export type ChairBlockBody = z.infer<typeof ChairBlockSchema>
-export type ChairBlockDto = {
-  id: string
-  company_id: string
-  chair_id: string
-  type: ChairBlockBody['type']
-  reason: string
-  blocked_by: string
-  start_date: Date
-  end_date: Date
-  resolved_at: Date | null
-  resolved_by: string | null
-  notes: string | null
-  created_at: Date
-  updated_at: Date
-}
+export type ListChairBlockQuery = z.infer<typeof ListChairBlockQuerySchema>
+
+export const ChairBlockIdParamsSchema = z.object({
+  id: z.string().uuid('Identificador de bloqueio invalido'),
+})

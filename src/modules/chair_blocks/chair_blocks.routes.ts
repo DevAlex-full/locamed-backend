@@ -1,34 +1,81 @@
-import { FastifyInstance } from 'fastify'
+import { type FastifyInstance } from 'fastify'
+import { authenticate } from '@/shared/middleware/authenticate'
+import { authorize } from '@/shared/middleware/authorize'
+import { UserRoles } from '@/shared/types/common'
+import { sendCreated, sendPaginated, sendSuccess } from '@/shared/utils/response'
 import { chairBlockService } from './chair_blocks.service'
-import { AuthenticatedUser } from '@/shared/types/common'
-import { ChairBlockBody } from './chair_blocks.schema'
+import {
+  ChairBlockIdParamsSchema,
+  CreateChairBlockSchema,
+  ListChairBlockQuerySchema,
+} from './chair_blocks.schema'
 
-export function chairBlockRoutes(fastify: FastifyInstance): void {
-  fastify.post('/', async (request, reply) => {
-    const user = request.user as AuthenticatedUser
-    if (!user) return reply.status(401).send({ message: 'Unauthorized' })
+// =============================================================================
+// Rotas de bloqueios de poltrona
+// =============================================================================
+//
+// DELETE /chair-blocks/:id resolve o bloqueio (soft delete operacional) e
+// devolve o registro resolvido — nenhum dado historico e apagado.
+// =============================================================================
 
-    const body = request.body as ChairBlockBody
-    return chairBlockService.create(user.companyId, user.id, body)
-  })
+export async function chairBlockRoutes(fastify: FastifyInstance): Promise<void> {
+  fastify.post(
+    '/',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
+    async (request, reply) => {
+      const body = CreateChairBlockSchema.parse(request.body)
+      const block = await chairBlockService.create(
+        request.user!.companyId,
+        request.user!.id,
+        body,
+      )
+      return sendCreated(reply, block, 'Bloqueio criado com sucesso')
+    },
+  )
 
-  fastify.get('/', async (request, reply) => {
-    const user = request.user as AuthenticatedUser
-    if (!user) return reply.status(401).send({ message: 'Unauthorized' })
+  fastify.get(
+    '/',
+    {
+      preHandler: [
+        authenticate,
+        authorize([
+          UserRoles.SUPER_ADMIN,
+          UserRoles.ADMIN,
+          UserRoles.OPERATOR,
+          UserRoles.DRIVER,
+          UserRoles.MEDICAL_PARTNER,
+          UserRoles.CLINIC_PARTNER,
+        ]),
+      ],
+    },
+    async (request, reply) => {
+      const query = ListChairBlockQuerySchema.parse(request.query)
+      const result = await chairBlockService.findAll(request.user!.companyId, query)
+      return sendPaginated(reply, result)
+    },
+  )
 
-    const { page, limit } = request.query as { page?: string; limit?: string }
-    return chairBlockService.findAll(user.companyId, { 
-      page: Number(page) || 1, 
-      limit: Number(limit) || 10 
-    })
-  })
-
-  fastify.delete('/:id', async (request, reply) => {
-    const user = request.user as AuthenticatedUser
-    if (!user) return reply.status(401).send({ message: 'Unauthorized' })
-
-    const { id } = request.params as { id: string }
-    await chairBlockService.remove(id, user.companyId)
-    return { success: true }
-  })
+  fastify.delete(
+    '/:id',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
+    async (request, reply) => {
+      const { id } = ChairBlockIdParamsSchema.parse(request.params)
+      const block = await chairBlockService.resolve(
+        id,
+        request.user!.companyId,
+        request.user!.id,
+      )
+      return sendSuccess(reply, block, 'Bloqueio resolvido com sucesso')
+    },
+  )
 }

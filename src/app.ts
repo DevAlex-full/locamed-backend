@@ -21,6 +21,7 @@ import { partnerRoutes } from '@/modules/partners/routes/partner.routes'
 import { contractRoutes } from '@/modules/contracts/contracts.routes'
 import { financialRoutes } from '@/modules/financial/financial.routes'
 import { commissionRoutes } from '@/modules/commissions/routes/commission.routes'
+import { chairBlockRoutes } from '@/modules/chair_blocks/chair_blocks.routes'
 import { asaasWebhookRoutes } from '@/modules/financial/asaas/routes/asaas.webhook.routes'
 
 
@@ -112,6 +113,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(contractRoutes,    { prefix: '/contracts' })
   await app.register(commissionRoutes, { prefix: '/commissions' })
   await app.register(financialRoutes,   { prefix: '/financial' })
+  await app.register(chairBlockRoutes,  { prefix: '/chair-blocks' })
   await app.register(asaasWebhookRoutes, { prefix: '/webhooks/asaas' })
 
   return app
