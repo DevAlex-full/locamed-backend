@@ -3,7 +3,7 @@ import {
   type Delivery,
 } from '@prisma/client'
 import type { Prisma } from '@prisma/client'
-import type { DeliveryBody } from './deliveries.schema'
+import type { DeliveryBody, UpdateDeliveryBody } from './deliveries.schema'
 
 export type DeliveryWithRelations = Delivery & {
   reservation: { id: string }
@@ -53,13 +53,28 @@ export class DeliveryRepository {
     })
   }
 
-  async update(id: string, data: Partial<DeliveryBody>): Promise<DeliveryWithRelations> {
+  async update(
+    id: string,
+    companyId: string,
+    data: UpdateDeliveryBody,
+  ): Promise<DeliveryWithRelations> {
+    // `company_id` no WHERE: o tenant participa da escrita, e nao apenas da
+    // checagem anterior no service.
     return this.db.delivery.update({
-      where: { id },
+      where: { id, company_id: companyId },
       data: {
-        ...data,
-        scheduled_at: data.scheduled_at ? new Date(data.scheduled_at) : undefined,
+        completed_at: data.completed_at,
+        signature_url: data.signature_url,
+        notes: data.notes,
       },
+      include: WITH_RELATIONS,
+    })
+  }
+
+  async softDelete(id: string, companyId: string): Promise<DeliveryWithRelations> {
+    return this.db.delivery.update({
+      where: { id, company_id: companyId },
+      data: { deleted_at: new Date() },
       include: WITH_RELATIONS,
     })
   }

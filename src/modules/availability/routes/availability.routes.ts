@@ -1,35 +1,44 @@
-import { FastifyInstance } from 'fastify';
-import { AvailabilitySchema } from '../availability.schema';
-import { AvailabilityService } from '../services/availability.service';
-import { AvailabilityRepository } from '../repositories/availability.repository';
+import { type FastifyInstance } from 'fastify'
+import { prisma } from '@/config/database'
+import { authenticate } from '@/shared/middleware/authenticate'
+import { authorize } from '@/shared/middleware/authorize'
+import { UserRoles } from '@/shared/types/common'
+import { sendSuccess } from '@/shared/utils/response'
+import { AvailabilityQuerySchema } from '../availability.schema'
+import { AvailabilityRepository } from '../repositories/availability.repository'
+import { AvailabilityService } from '../services/availability.service'
 
-export async function availabilityRoutes(fastify: FastifyInstance) {
-  const repository = new AvailabilityRepository();
-  const service = new AvailabilityService(repository);
+// =============================================================================
+// Rota da visao de disponibilidade
+// =============================================================================
+//
+// Registrada em `src/app.ts` com prefixo `/availability`; a rota interna e
+// apenas `/`, portanto o endpoint real e `GET /availability?start&end&chairId`.
+// =============================================================================
 
-  fastify.post('/availability', async (request, reply) => {
-    try {
-      const data = AvailabilitySchema.parse(request.body);
-      const block = await service.blockDate(data);
-      return reply.status(201).send(block);
-    } catch (error: unknown) {
-      return reply.status(400).send({ error: error.message });
-    }
-  });
+export async function availabilityRoutes(fastify: FastifyInstance): Promise<void> {
+  const repository = new AvailabilityRepository(prisma)
+  const service = new AvailabilityService(repository)
 
-  fastify.get('/availability/poltrona/:id', async (request, reply) => {
-    const { id } = request.params as any;
-    const { start, end } = request.query as any;
-    
-    if (!start || !end) return reply.status(400).send({ error: 'Start and end dates are required' });
-    
-    const blocks = await service.listBlocks(id, new Date(start), new Date(end));
-    return blocks;
-  });
-
-  fastify.delete('/availability/:id', async (request, reply) => {
-    const { id } = request.params as any;
-    await service.releaseBlock(id);
-    return reply.status(204).send();
-  });
+  fastify.get(
+    '/',
+    {
+      preHandler: [
+        authenticate,
+        authorize([
+          UserRoles.SUPER_ADMIN,
+          UserRoles.ADMIN,
+          UserRoles.OPERATOR,
+          UserRoles.DRIVER,
+          UserRoles.MEDICAL_PARTNER,
+          UserRoles.CLINIC_PARTNER,
+        ]),
+      ],
+    },
+    async (request, reply) => {
+      const query = AvailabilityQuerySchema.parse(request.query)
+      const calendar = await service.getCalendar(request.user!.companyId, query)
+      return sendSuccess(reply, calendar)
+    },
+  )
 }

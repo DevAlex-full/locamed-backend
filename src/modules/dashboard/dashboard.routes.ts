@@ -1,26 +1,27 @@
-import { FastifyInstance } from 'fastify'
-import { prisma } from '@/config/database'
+import { type FastifyInstance } from 'fastify'
+import { authenticate } from '@/shared/middleware/authenticate'
+import { authorize } from '@/shared/middleware/authorize'
+import { UserRoles } from '@/shared/types/common'
+import { getDashboardStats } from './controllers/dashboard.controller'
 
-export async function dashboardRoutes(fastify: FastifyInstance) {
-  fastify.get('/stats', async (request, reply) => {
-    const { companyId } = request.user as any // Temporarily any for speed, will fix to AuthenticatedUser
+// =============================================================================
+// Rotas do Dashboard — visão operacional da empresa autenticada
+// =============================================================================
+//
+// O dashboard é uma leitura agregada dos dados da EMPRESA do usuário.
+// O `companyId` vem exclusivamente do JWT (request.user.companyId): nunca do
+// body, da query ou de um header.
+// =============================================================================
 
-    const [activeReservations, totalClients, totalChairs] = await Promise.all([
-      prisma.reservation.count({ where: { company_id: companyId, status: 'active' } }),
-      prisma.client.count({ where: { company_id: companyId, deleted_at: null } }),
-      prisma.chair.count({ where: { company_id: companyId, deleted_at: null } }),
-    ])
-
-    const totalRevenue = await prisma.financialTransaction.aggregate({
-      _sum: { amount: true },
-      where: { company_id: companyId, status: 'paid' }
-    })
-
-    return {
-      activeReservations,
-      totalClients,
-      totalChairs,
-      revenue: totalRevenue._sum.amount || 0
-    }
-  })
+export async function dashboardRoutes(fastify: FastifyInstance): Promise<void> {
+  fastify.get(
+    '/stats',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
+    getDashboardStats,
+  )
 }
