@@ -1,25 +1,43 @@
-import { IAsaasAdapter } from '../types/asaas.types'
+import { AppError } from '@/shared/errors'
+import { logger } from '@/shared/utils/logger'
 import { AsaasAdapter } from '../adapters/asaas.adapter'
+import type {
+  AsaasPaymentResponse,
+  AsaasPaymentStatus,
+  IAsaasAdapter,
+} from '../types/asaas.types'
 
 export class AsaasService {
-  constructor(private adapter: IAsaasAdapter = new AsaasAdapter()) {}
+  constructor(private readonly adapter: IAsaasAdapter = new AsaasAdapter()) {}
 
-  async initiatePayment(customerId: string, amount: number, dueDate: Date, description: string) {
+  async initiatePayment(
+    customerId: string,
+    amount: number,
+    dueDate: Date,
+    description: string,
+  ): Promise<AsaasPaymentResponse> {
     try {
       return await this.adapter.createPayment(customerId, amount, dueDate, description)
     } catch (error) {
-      console.error('[ASAAS SERVICE] Error initiating payment:', error)
-      throw new Error('Failed to initiate payment via Asaas')
+      this.handleError(error, 'initiatePayment')
     }
   }
 
-  async syncPaymentStatus(paymentId: string) {
+  async syncPaymentStatus(paymentId: string): Promise<{ status: AsaasPaymentStatus }> {
     try {
       return await this.adapter.getPaymentStatus(paymentId)
     } catch (error) {
-      console.error('[ASAAS SERVICE] Error syncing payment status:', error)
-      throw new Error('Failed to sync payment status via Asaas')
+      this.handleError(error, 'syncPaymentStatus')
     }
+  }
+
+  private handleError(error: unknown, operation: string): never {
+    logger.error(
+      { operation, message: error instanceof Error ? error.message : 'unknown error' },
+      'Falha na operacao com o Asaas',
+    )
+    if (error instanceof AppError) throw error
+    throw new AppError('Falha na operacao com o Asaas.', 502, 'ASAAS_UNAVAILABLE')
   }
 }
 
