@@ -1,62 +1,51 @@
 import { type FastifyPluginCallback } from 'fastify'
+import { prisma } from '@/config/database'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
 import { UserRoles } from '@/shared/types/common'
-import {
-  sendSuccess,
-  sendCreated,
-  sendPaginated,
-} from '@/shared/utils/response'
+import { sendSuccess, sendCreated, sendPaginated } from '@/shared/utils/response'
 import { ContractService } from './services/contracts.service'
 import { ContractRepository } from './repositories/contracts.repository'
-import { 
-  contractSchema, 
-  type ContractFilters 
+import {
+  contractIdParamsSchema,
+  contractSchema,
+  listContractQuerySchema,
+  signContractSchema,
 } from './contracts.schema'
 
+const contractRoles = [UserRoles.ADMIN, UserRoles.SUPER_ADMIN, UserRoles.OPERATOR]
+
 export const contractRoutes: FastifyPluginCallback = (app, _opts, done) => {
-  const repository = new ContractRepository((app as any).prisma)
+  const repository = new ContractRepository(prisma)
   const service = new ContractService(repository)
 
   app.get(
     '/',
     {
-      preHandler: [
-        authenticate,
-        authorize([UserRoles.ADMIN, UserRoles.SUPER_ADMIN, UserRoles.OPERATOR]),
-      ],
+      preHandler: [authenticate, authorize(contractRoles)],
       schema: {
-        tags:    ['Contracts'],
+        tags: ['Contracts'],
         summary: 'Listar contratos',
         security: [{ BearerAuth: [] }],
         querystring: {
           type: 'object',
           properties: {
             reservationId: { type: 'string', format: 'uuid' },
-            page:     { type: 'integer', minimum: 1, default: 1 },
-            limit:    { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+            page: { type: 'integer', minimum: 1, default: 1 },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
           },
         },
       },
     },
     async (request, reply) => {
-      const query = request.query as any
-      const page = parseInt(query.page || '1')
-      const limit = parseInt(query.limit || '20')
-      const skip = (page - 1) * limit
-
-      const filters: ContractFilters = {
-        reservationId: query.reservationId,
-        companyId: request.user!.companyId,
-      }
-
+      const query = listContractQuerySchema.parse(request.query)
       const result = await service.listContracts(
         request.user!.companyId,
-        filters,
-        skip,
-        limit,
+        { reservationId: query.reservationId },
+        (query.page - 1) * query.limit,
+        query.limit,
       )
-      
+
       return sendPaginated(reply, result)
     },
   )
@@ -64,12 +53,9 @@ export const contractRoutes: FastifyPluginCallback = (app, _opts, done) => {
   app.post(
     '/',
     {
-      preHandler: [
-        authenticate,
-        authorize([UserRoles.ADMIN, UserRoles.SUPER_ADMIN, UserRoles.OPERATOR]),
-      ],
+      preHandler: [authenticate, authorize(contractRoles)],
       schema: {
-        tags:    ['Contracts'],
+        tags: ['Contracts'],
         summary: 'Criar contrato para reserva',
         security: [{ BearerAuth: [] }],
       },
@@ -88,12 +74,9 @@ export const contractRoutes: FastifyPluginCallback = (app, _opts, done) => {
   app.get(
     '/:id',
     {
-      preHandler: [
-        authenticate,
-        authorize([UserRoles.ADMIN, UserRoles.SUPER_ADMIN, UserRoles.OPERATOR]),
-      ],
+      preHandler: [authenticate, authorize(contractRoles)],
       schema: {
-        tags:    ['Contracts'],
+        tags: ['Contracts'],
         summary: 'Buscar contrato por ID',
         security: [{ BearerAuth: [] }],
         params: {
@@ -104,11 +87,8 @@ export const contractRoutes: FastifyPluginCallback = (app, _opts, done) => {
       },
     },
     async (request, reply) => {
-      const { id } = request.params as { id: string }
-      const result = await service.getContract(
-        request.user!.companyId,
-        id,
-      )
+      const { id } = contractIdParamsSchema.parse(request.params)
+      const result = await service.getContract(request.user!.companyId, id)
       return sendSuccess(reply, result)
     },
   )
@@ -116,12 +96,9 @@ export const contractRoutes: FastifyPluginCallback = (app, _opts, done) => {
   app.patch(
     '/:id/sign',
     {
-      preHandler: [
-        authenticate,
-        authorize([UserRoles.ADMIN, UserRoles.SUPER_ADMIN, UserRoles.OPERATOR]),
-      ],
+      preHandler: [authenticate, authorize(contractRoles)],
       schema: {
-        tags:    ['Contracts'],
+        tags: ['Contracts'],
         summary: 'Assinar contrato',
         security: [{ BearerAuth: [] }],
         params: {
@@ -141,8 +118,8 @@ export const contractRoutes: FastifyPluginCallback = (app, _opts, done) => {
       },
     },
     async (request, reply) => {
-      const { id } = request.params as { id: string }
-      const body = request.body as any
+      const { id } = contractIdParamsSchema.parse(request.params)
+      const body = signContractSchema.parse(request.body)
       const result = await service.signContract(
         request.user!.id,
         request.user!.companyId,

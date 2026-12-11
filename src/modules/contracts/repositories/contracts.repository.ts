@@ -1,71 +1,83 @@
-import { PrismaClient, Prisma } from '@prisma/client'
-import { Contract, ContractFilters } from '../contracts.schema'
+import { Prisma, type PrismaClient } from '@prisma/client'
+import type { Contract, ContractFilters } from '../contracts.schema'
 
 export interface IContractRepository {
-  create(data: any): Promise<Contract>
+  create(data: Prisma.ContractUncheckedCreateInput): Promise<Contract>
   findById(id: string, companyId: string): Promise<Contract | null>
   findByReservation(reservationId: string, companyId: string): Promise<Contract[]>
-  update(id: string, companyId: string, data: any): Promise<Contract>
-  delete(id: string, companyId: string): Promise<void>
-  list(filters: ContractFilters, skip: number, take: number): Promise<{ data: Contract[]; total: number }>
+  findReservation(reservationId: string, companyId: string): Promise<{ id: string } | null>
+  update(id: string, companyId: string, data: Prisma.ContractUpdateInput): Promise<Contract>
+  list(
+    companyId: string,
+    filters: ContractFilters,
+    skip: number,
+    take: number,
+  ): Promise<{ data: Contract[]; total: number }>
 }
 
 export class ContractRepository implements IContractRepository {
-  constructor(private prisma: PrismaClient | Prisma.TransactionClient) {}
+  constructor(private readonly db: PrismaClient | Prisma.TransactionClient) {}
 
-  async create(data: { 
-    company_id: string; 
-    reservation_id: string; 
-    version: number; 
-    storage_url: string 
-  }): Promise<Contract> {
-    return this.prisma.contract.create({
-      data,
-    }) as Promise<Contract>
+  async create(data: Prisma.ContractUncheckedCreateInput): Promise<Contract> {
+    return this.db.contract.create({ data })
   }
 
   async findById(id: string, companyId: string): Promise<Contract | null> {
-    return this.prisma.contract.findFirst({
+    return this.db.contract.findFirst({
       where: { id, company_id: companyId },
-    }) as Promise<Contract | null>
-  }
-
-  async findByReservation(reservationId: string, companyId: string): Promise<Contract[]> {
-    return this.prisma.contract.findMany({
-      where: { reservation_id: reservationId, company_id: companyId },
-      orderBy: { version: 'desc' },
-    }) as Promise<Contract[]>
-  }
-
-  async update(id: string, companyId: string, data: any): Promise<Contract> {
-    return this.prisma.contract.update({
-      where: { id, company_id: companyId },
-      data: { 
-        ...data,
-      },
-    }) as Promise<Contract>
-  }
-
-  async delete(id: string, _companyId: string): Promise<void> {
-    await this.prisma.contract.delete({
-      where: { id },
     })
   }
 
-  async list(filters: ContractFilters, skip: number, take: number): Promise<{ data: Contract[]; total: number }> {
-    const where: any = { company_id: filters.companyId }
-    if (filters.reservationId) where.reservation_id = filters.reservationId
+  async findByReservation(reservationId: string, companyId: string): Promise<Contract[]> {
+    return this.db.contract.findMany({
+      where: { reservation_id: reservationId, company_id: companyId },
+      orderBy: { version: 'desc' },
+    })
+  }
+
+  async findReservation(
+    reservationId: string,
+    companyId: string,
+  ): Promise<{ id: string } | null> {
+    return this.db.reservation.findFirst({
+      where: { id: reservationId, company_id: companyId },
+      select: { id: true },
+    })
+  }
+
+  async update(
+    id: string,
+    companyId: string,
+    data: Prisma.ContractUpdateInput,
+  ): Promise<Contract> {
+    // O tenant participa da escrita, nao apenas da leitura anterior no service.
+    return this.db.contract.update({
+      where: { id, company_id: companyId },
+      data,
+    })
+  }
+
+  async list(
+    companyId: string,
+    filters: ContractFilters,
+    skip: number,
+    take: number,
+  ): Promise<{ data: Contract[]; total: number }> {
+    const where: Prisma.ContractWhereInput = {
+      company_id: companyId,
+      ...(filters.reservationId ? { reservation_id: filters.reservationId } : {}),
+    }
 
     const [data, total] = await Promise.all([
-      this.prisma.contract.findMany({
+      this.db.contract.findMany({
         where,
         skip,
         take,
         orderBy: { created_at: 'desc' },
       }),
-      this.prisma.contract.count({ where }),
+      this.db.contract.count({ where }),
     ])
 
-    return { data: data as Contract[], total }
+    return { data, total }
   }
 }
