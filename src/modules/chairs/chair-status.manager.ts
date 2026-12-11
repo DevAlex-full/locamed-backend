@@ -12,10 +12,16 @@ export const ChairStatusManager = {
   
   // Validates if a status transition is allowed
   canTransition(from: ChairStatus, to: ChairStatus): boolean {
+    // Ciclo operacional completo do enum ChairStatus:
+    //   available -> reserved -> in_delivery -> rented -> in_pickup -> sanitization -> available
+    // O cancelamento de uma reserva libera a poltrona (reserved/in_delivery -> available).
+    // 'cancelled' nao e um ChairStatus e nao pode ser alvo de transicao.
     const allowedTransitions: Record<ChairStatus, ChairStatus[]> = {
       available: ['reserved', 'maintenance', 'inactive'],
-      reserved: ['rented', 'available', 'cancelled'], // cancelled is not a status, but a transition to available
-      rented: ['sanitization', 'maintenance'],
+      reserved: ['in_delivery', 'rented', 'available'],
+      in_delivery: ['rented', 'available'],
+      rented: ['in_pickup', 'sanitization', 'maintenance'],
+      in_pickup: ['sanitization', 'maintenance'],
       sanitization: ['available', 'maintenance'],
       maintenance: ['available', 'inactive'],
       inactive: ['available', 'maintenance'],
