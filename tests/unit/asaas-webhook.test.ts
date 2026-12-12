@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '@/config/env'
 import { NotFoundError } from '@/shared/errors'
 import { AsaasWebhookService } from '@/modules/financial/asaas/services/asaas.webhook.service'
 import type { FinancialService } from '@/modules/financial/services/financial.service'
@@ -174,5 +175,16 @@ describe('AsaasWebhookService', () => {
     expect(confirmPayment).not.toHaveBeenCalled()
     expect(auditLog).not.toHaveBeenCalled()
     expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+  })
+
+  it('recusa qualquer token quando a integração não está configurada', () => {
+    const previousToken = env.ASAAS_WEBHOOK_TOKEN
+    env.ASAAS_WEBHOOK_TOKEN = undefined
+    try {
+      expect(service.isConfigured()).toBe(false)
+      expect(service.validateToken('test-webhook-token')).toBe(false)
+    } finally {
+      env.ASAAS_WEBHOOK_TOKEN = previousToken
+    }
   })
 })

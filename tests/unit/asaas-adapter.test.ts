@@ -7,6 +7,7 @@
 // =============================================================================
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '@/config/env'
 import { AppError } from '@/shared/errors'
 import { AsaasAdapter } from '@/modules/financial/asaas/adapters/asaas.adapter'
 import { AsaasService } from '@/modules/financial/asaas/services/asaas.service'
@@ -147,6 +148,22 @@ describe('AsaasAdapter', () => {
       statusCode: 502,
       code: 'ASAAS_INVALID_RESPONSE',
     })
+  })
+
+  it('responde 503 sem chamar a API quando a credencial não está configurada', async () => {
+    const previousKey = env.ASAAS_API_KEY
+    env.ASAAS_API_KEY = undefined
+    try {
+      const unconfigured = new AsaasAdapter({ http })
+
+      await expect(unconfigured.getPaymentStatus('pay_123')).rejects.toMatchObject({
+        statusCode: 503,
+        code: 'ASAAS_NOT_CONFIGURED',
+      })
+      expect(http).not.toHaveBeenCalled()
+    } finally {
+      env.ASAAS_API_KEY = previousKey
+    }
   })
 })
 

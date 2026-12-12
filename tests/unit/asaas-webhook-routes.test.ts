@@ -3,6 +3,7 @@ import type { Response as InjectResponse } from 'light-my-request'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import type { FinancialTransactionDto } from '@/modules/financial/financial.schema'
+import { env } from '@/config/env'
 import { NotFoundError } from '@/shared/errors'
 
 const mocks = vi.hoisted(() => ({
@@ -113,6 +114,28 @@ describe('POST /webhooks/asaas', () => {
     expect(mocks.findWebhookEvent).not.toHaveBeenCalled()
     expect(mocks.createWebhookEvent).not.toHaveBeenCalled()
     expect(confirmPayment).not.toHaveBeenCalled()
+  })
+
+  it('responde 503 quando a integração não está configurada', async () => {
+    const previousToken = env.ASAAS_WEBHOOK_TOKEN
+    env.ASAAS_WEBHOOK_TOKEN = undefined
+    try {
+      const response = await inject({
+        id: 'evt_123',
+        event: 'PAYMENT_RECEIVED',
+        payment: { id: 'pay_123', value: 250 },
+      })
+
+      expect(response.statusCode).toBe(503)
+      expect(response.json()).toMatchObject({
+        success: false,
+        error: 'ASAAS_NOT_CONFIGURED',
+      })
+      expect(mocks.findWebhookEvent).not.toHaveBeenCalled()
+      expect(confirmPayment).not.toHaveBeenCalled()
+    } finally {
+      env.ASAAS_WEBHOOK_TOKEN = previousToken
+    }
   })
 
   it('aceita evento sem cobrança para que o serviço possa ignorá-lo', async () => {

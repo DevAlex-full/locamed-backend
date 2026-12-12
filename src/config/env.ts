@@ -68,17 +68,16 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1_000).default(60_000),
 
   // -- Asaas ------------------------------------------------------------------
+  // A integracao e opcional: sem credenciais a API continua disponivel e as
+  // operacoes de cobranca/webhook respondem 503 ASAAS_NOT_CONFIGURED.
   ASAAS_API_URL: z
     .string()
-    .url('ASAAS_API_URL deve ser uma URL valida'),
+    .url('ASAAS_API_URL deve ser uma URL valida')
+    .default('https://www.asaas.com/api/v3'),
 
-  ASAAS_API_KEY: z
-    .string()
-    .min(1, 'ASAAS_API_KEY e obrigatoria'),
+  ASAAS_API_KEY: z.string().min(1).optional(),
 
-  ASAAS_WEBHOOK_TOKEN: z
-    .string()
-    .min(1, 'ASAAS_WEBHOOK_TOKEN e obrigatorio'),
+  ASAAS_WEBHOOK_TOKEN: z.string().min(1).optional(),
 
   // -- Storage ----------------------------------------------------------------
   SUPABASE_STORAGE_BUCKET: z.string().min(1).default('documents'),

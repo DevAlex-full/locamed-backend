@@ -1,6 +1,6 @@
 import { type FastifyPluginCallback } from 'fastify'
 import { prisma } from '@/config/database'
-import { UnauthorizedError } from '@/shared/errors'
+import { AppError, UnauthorizedError } from '@/shared/errors'
 import { sendSuccess } from '@/shared/utils/response'
 import { AsaasWebhookSchema } from '../types/asaas.types'
 import { AsaasWebhookService } from '../services/asaas.webhook.service'
@@ -16,6 +16,10 @@ export const asaasWebhookRoutes: FastifyPluginCallback = (app, _opts, done) => {
   const service = new AsaasWebhookService(financialService)
 
   app.post('/', async (request, reply) => {
+    if (!service.isConfigured()) {
+      throw new AppError('Integracao Asaas nao configurada.', 503, 'ASAAS_NOT_CONFIGURED')
+    }
+
     const headerToken = request.headers['asaas-webhook-token']
     const token = Array.isArray(headerToken) ? headerToken[0] : headerToken
 

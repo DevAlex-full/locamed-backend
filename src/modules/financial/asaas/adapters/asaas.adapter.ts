@@ -34,7 +34,7 @@ export interface AsaasAdapterOptions {
 }
 
 export class AsaasAdapter implements IAsaasAdapter {
-  private readonly apiKey: string
+  private readonly apiKey: string | undefined
   private readonly baseUrl: string
   private readonly http: typeof fetch
 
@@ -97,6 +97,16 @@ export class AsaasAdapter implements IAsaasAdapter {
     schema: z.ZodType<T>,
     init: { method: 'GET' | 'POST'; body?: string },
   ): Promise<T> {
+    // Sem credencial a operacao nao e simulada: o servico informa que a
+    // integracao precisa ser configurada.
+    if (!this.apiKey) {
+      throw new AppError(
+        'Integracao Asaas nao configurada.',
+        503,
+        'ASAAS_NOT_CONFIGURED',
+      )
+    }
+
     let response: Response
     try {
       response = await this.http(`${this.baseUrl}${path}`, {

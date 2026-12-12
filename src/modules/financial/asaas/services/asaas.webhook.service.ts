@@ -26,11 +26,16 @@ export class AsaasWebhookService {
     private readonly events: WebhookEventStore = new AsaasWebhookRepository(),
   ) {}
 
+  isConfigured(): boolean {
+    return Boolean(env.ASAAS_WEBHOOK_TOKEN)
+  }
+
   validateToken(token: string | undefined): boolean {
-    if (!token) return false
+    const secret = env.ASAAS_WEBHOOK_TOKEN
+    if (!secret || !token) return false
 
     const received = Buffer.from(token)
-    const expected = Buffer.from(env.ASAAS_WEBHOOK_TOKEN)
+    const expected = Buffer.from(secret)
     return received.length === expected.length && timingSafeEqual(received, expected)
   }
 
