@@ -7,6 +7,7 @@ import { UserRoles } from '@/shared/types/common'
 import { sendSuccess, sendCreated, sendPaginated } from '@/shared/utils/response'
 import { FinancialService } from './services/financial.service'
 import { FinancialRepository } from './repositories/financial.repository'
+import { AsaasChargeService } from './asaas/services/asaas.charge.service'
 import {
   financialListQuerySchema,
   financialStatusUpdateSchema,
@@ -21,6 +22,7 @@ const financialRoles = [UserRoles.ADMIN, UserRoles.SUPER_ADMIN, UserRoles.OPERAT
 export const financialRoutes: FastifyPluginCallback = (app, _opts, done) => {
   const repository = new FinancialRepository(prisma)
   const service = new FinancialService(repository)
+  const chargeService = new AsaasChargeService()
 
   app.get(
     '/',
@@ -99,6 +101,31 @@ export const financialRoutes: FastifyPluginCallback = (app, _opts, done) => {
       )
 
       return sendSuccess(reply, result)
+    },
+  )
+
+  // Emissao da cobranca no Asaas. A chamada HTTP ao provedor ocorre fora de
+  // transacao de banco, sobre um lancamento ja commitado.
+  app.post(
+    '/:id/charge',
+    {
+      preHandler: [authenticate, authorize(financialRoles)],
+      schema: {
+        tags: ['Financial'],
+        summary: 'Emitir cobranca Asaas da transacao',
+        security: [{ BearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const { id } = financialParamsSchema.parse(request.params)
+
+      const result = await chargeService.createChargeForTransaction(
+        request.user!.id,
+        request.user!.companyId,
+        id,
+      )
+
+      return sendSuccess(reply, result, 'Cobrança emitida com sucesso.')
     },
   )
 

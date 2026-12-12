@@ -19,6 +19,10 @@ const paymentResponseSchema = z.object({
   invoiceUrl: z.string().url().nullish(),
 })
 
+const customerListResponseSchema = z.object({
+  data: z.array(z.object({ id: z.string().min(1) })),
+})
+
 const paymentStatusResponseSchema = z.object({
   status: z.nativeEnum(AsaasPaymentStatus),
 })
@@ -49,6 +53,16 @@ export class AsaasAdapter implements IAsaasAdapter {
       method: 'POST',
       body: JSON.stringify(customer),
     })
+  }
+
+  async findCustomerByCpfCnpj(cpfCnpj: string): Promise<{ id: string } | null> {
+    const result = await this.request(
+      `/customers?cpfCnpj=${encodeURIComponent(cpfCnpj)}`,
+      customerListResponseSchema,
+      { method: 'GET' },
+    )
+    // O documento e unico no Asaas: o primeiro resultado e o cliente da cobranca.
+    return result.data[0] ?? null
   }
 
   async createPayment(

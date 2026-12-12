@@ -10,7 +10,7 @@ export interface AsaasCustomer {
   id?: string
   name: string
   cpfCnpj: string
-  email: string
+  email?: string
   phone: string
   address?: string
   city?: string
@@ -36,6 +36,7 @@ export interface AsaasPaymentResponse {
 
 export interface IAsaasAdapter {
   createCustomer(customer: AsaasCustomer): Promise<{ id: string }>
+  findCustomerByCpfCnpj(cpfCnpj: string): Promise<{ id: string } | null>
   createPayment(customerId: string, amount: number, dueDate: Date, description: string): Promise<AsaasPaymentResponse>
   getPaymentStatus(paymentId: string): Promise<{ status: AsaasPaymentStatus }>
   refundPayment(paymentId: string, value: number): Promise<{ id: string }>

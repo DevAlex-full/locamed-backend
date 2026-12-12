@@ -90,6 +90,24 @@ describe('AsaasAdapter', () => {
     })
   })
 
+  it('busca cliente por CPF/CNPJ e devolve o primeiro resultado', async () => {
+    http.mockResolvedValue(jsonResponse({ data: [{ id: 'cus_123' }] }))
+
+    await expect(adapter.findCustomerByCpfCnpj('000.000.000-00')).resolves.toEqual({
+      id: 'cus_123',
+    })
+    expect(http).toHaveBeenCalledWith(
+      'https://asaas.test/api/v3/customers?cpfCnpj=000.000.000-00',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('devolve null quando nao existe cliente com o CPF/CNPJ informado', async () => {
+    http.mockResolvedValue(jsonResponse({ data: [] }))
+
+    await expect(adapter.findCustomerByCpfCnpj('00000000000')).resolves.toBeNull()
+  })
+
   it('consulta o status da cobrança pelo identificador externo', async () => {
     http.mockResolvedValue(jsonResponse({ status: 'RECEIVED' }))
 
@@ -168,15 +186,20 @@ describe('AsaasAdapter', () => {
 })
 
 describe('AsaasService', () => {
-  it('devolve o resultado tipado da criação de cobrança', async () => {
-    const createPayment = vi.fn().mockResolvedValue({ id: 'pay_123' })
-    const adapter: IAsaasAdapter = {
+  function makeAdapter(overrides: Partial<IAsaasAdapter> = {}): IAsaasAdapter {
+    return {
       createCustomer: vi.fn(),
-      createPayment,
+      createPayment: vi.fn(),
+      findCustomerByCpfCnpj: vi.fn(),
       getPaymentStatus: vi.fn(),
       refundPayment: vi.fn(),
+      ...overrides,
     }
-    const service = new AsaasService(adapter)
+  }
+
+  it('devolve o resultado tipado da criação de cobrança', async () => {
+    const createPayment = vi.fn().mockResolvedValue({ id: 'pay_123' })
+    const service = new AsaasService(makeAdapter({ createPayment }))
     const dueDate = new Date('2026-12-20T00:00:00.000Z')
 
     await expect(
@@ -186,16 +209,44 @@ describe('AsaasService', () => {
   })
 
   it('devolve o status consultado sem alterar o contrato', async () => {
-    const adapter: IAsaasAdapter = {
-      createCustomer: vi.fn(),
-      createPayment: vi.fn(),
+    const adapter = makeAdapter({
       getPaymentStatus: vi.fn().mockResolvedValue({ status: AsaasPaymentStatus.CONFIRMED }),
-      refundPayment: vi.fn(),
-    }
+    })
     const service = new AsaasService(adapter)
 
     await expect(service.syncPaymentStatus('pay_123')).resolves.toEqual({
       status: AsaasPaymentStatus.CONFIRMED,
     })
+  })
+
+  it('reutiliza o cliente Asaas ja existente para o mesmo CPF/CNPJ', async () => {
+    const createCustomer = vi.fn()
+    const findCustomerByCpfCnpj = vi.fn().mockResolvedValue({ id: 'cus_existente' })
+    const service = new AsaasService(makeAdapter({ createCustomer, findCustomerByCpfCnpj }))
+    const customer = {
+      name: 'Cliente Teste',
+      cpfCnpj: '00000000000',
+      email: 'cliente@example.com',
+      phone: '11999999999',
+    }
+
+    await expect(service.ensureCustomer(customer)).resolves.toEqual({ id: 'cus_existente' })
+    expect(findCustomerByCpfCnpj).toHaveBeenCalledWith('00000000000')
+    expect(createCustomer).not.toHaveBeenCalled()
+  })
+
+  it('cria o cliente Asaas quando o CPF/CNPJ ainda nao existe', async () => {
+    const createCustomer = vi.fn().mockResolvedValue({ id: 'cus_novo' })
+    const findCustomerByCpfCnpj = vi.fn().mockResolvedValue(null)
+    const service = new AsaasService(makeAdapter({ createCustomer, findCustomerByCpfCnpj }))
+    const customer = {
+      name: 'Cliente Teste',
+      cpfCnpj: '00000000000',
+      email: 'cliente@example.com',
+      phone: '11999999999',
+    }
+
+    await expect(service.ensureCustomer(customer)).resolves.toEqual({ id: 'cus_novo' })
+    expect(createCustomer).toHaveBeenCalledWith(customer)
   })
 })

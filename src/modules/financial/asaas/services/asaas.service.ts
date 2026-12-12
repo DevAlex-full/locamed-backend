@@ -2,6 +2,7 @@ import { AppError } from '@/shared/errors'
 import { logger } from '@/shared/utils/logger'
 import { AsaasAdapter } from '../adapters/asaas.adapter'
 import type {
+  AsaasCustomer,
   AsaasPaymentResponse,
   AsaasPaymentStatus,
   IAsaasAdapter,
@@ -9,6 +10,17 @@ import type {
 
 export class AsaasService {
   constructor(private readonly adapter: IAsaasAdapter = new AsaasAdapter()) {}
+
+  // Evita duplicar clientes no provedor: o CPF/CNPJ e a chave natural.
+  async ensureCustomer(customer: AsaasCustomer): Promise<{ id: string }> {
+    try {
+      const existing = await this.adapter.findCustomerByCpfCnpj(customer.cpfCnpj)
+      if (existing) return existing
+      return await this.adapter.createCustomer(customer)
+    } catch (error) {
+      this.handleError(error, 'ensureCustomer')
+    }
+  }
 
   async initiatePayment(
     customerId: string,
