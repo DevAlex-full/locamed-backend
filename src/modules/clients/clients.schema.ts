@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { maskCPF, unmaskCPF, isValidCPF } from '@/shared/utils/mask'
+import { isValidCalendarDate } from '@/shared/utils/date'
 
 // =============================================================================
 // Clients — Schema, DTOs e Tipos
@@ -117,6 +118,7 @@ export const createClientBodySchema = z
     birthDate: z
       .string()
       .regex(dateRegex, 'birthDate deve ser YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'birthDate inexistente no calendario')
       .nullable()
       .optional(),
 
@@ -156,6 +158,7 @@ export const createClientBodySchema = z
     surgeryDate: z
       .string()
       .regex(dateRegex, 'surgeryDate deve ser YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'surgeryDate inexistente no calendario')
       .nullable()
       .optional(),
 
@@ -179,7 +182,7 @@ export const updateClientBodySchema = z
       .optional(),
 
     rg:           z.string().trim().max(20).nullable().optional(),
-    birthDate:    z.string().regex(dateRegex).nullable().optional(),
+    birthDate:    z.string().regex(dateRegex).refine(isValidCalendarDate, 'birthDate inexistente no calendario').nullable().optional(),
     phone:        z.string().trim().min(10).max(20).optional(),
     whatsapp:     z.string().trim().max(20).nullable().optional(),
     email:        z.string().trim().email().nullable().optional(),
@@ -192,7 +195,7 @@ export const updateClientBodySchema = z
     state:        z.string().trim().length(2).toUpperCase().nullable().optional(),
     doctor:       z.string().trim().max(255).nullable().optional(),
     hospital:     z.string().trim().max(255).nullable().optional(),
-    surgeryDate:  z.string().regex(dateRegex).nullable().optional(),
+    surgeryDate:  z.string().regex(dateRegex).refine(isValidCalendarDate, 'surgeryDate inexistente no calendario').nullable().optional(),
     notes:        z.string().trim().nullable().optional(),
   })
   .strict('Campos desconhecidos nao sao permitidos')

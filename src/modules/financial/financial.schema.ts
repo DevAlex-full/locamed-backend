@@ -1,5 +1,6 @@
 import { Prisma, type FinancialTransaction, type TransactionStatus, type TransactionType } from '@prisma/client'
 import { z } from 'zod'
+import { isValidCalendarDate } from '@/shared/utils/date'
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const MONEY_PATTERN = /^\d+(\.\d{1,2})?$/
@@ -22,10 +23,7 @@ export const financialTransactionSchema = z
     dueDate: z
       .string()
       .regex(ISO_DATE_PATTERN, 'Data de vencimento deve estar no formato YYYY-MM-DD')
-      .refine(
-        (value) => !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)),
-        'Data de vencimento invalida',
-      ),
+      .refine(isValidCalendarDate, 'Data de vencimento inexistente no calendario'),
     description: z.string().min(3, 'Descricao muito curta').max(500),
     metadata: z.record(z.unknown()).optional().default({}),
   })

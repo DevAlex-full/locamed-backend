@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ReservationStatus, PaymentStatus } from '@prisma/client'
 import type { Prisma } from '@prisma/client'
+import { isValidCalendarDate } from '@/shared/utils/date'
 
 // =============================================================================
 // Reservations — Schema, DTOs e Tipos
@@ -122,8 +123,14 @@ export const createReservationBodySchema = z
     clientId:      z.string().uuid('clientId invalido'),
     chairId:       z.string().uuid('chairId invalido'),
     partnerId:     z.string().uuid().nullable().optional(),
-    startDate:     z.string().regex(dateRegex, 'startDate deve ser YYYY-MM-DD'),
-    endDate:       z.string().regex(dateRegex, 'endDate deve ser YYYY-MM-DD'),
+    startDate:     z
+      .string()
+      .regex(dateRegex, 'startDate deve ser YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'startDate inexistente no calendario'),
+    endDate:       z
+      .string()
+      .regex(dateRegex, 'endDate deve ser YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'endDate inexistente no calendario'),
     dailyRate:     z.number().positive('Diaria deve ser um valor positivo'),
     discount:      z.number().min(0).default(0),
     paymentMethod: z.string().trim().max(50).nullable().optional(),

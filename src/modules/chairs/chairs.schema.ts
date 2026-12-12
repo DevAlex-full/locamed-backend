@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ChairStatus } from '@prisma/client'
 import type { Prisma } from '@prisma/client'
+import { isValidCalendarDate } from '@/shared/utils/date'
 
 // =============================================================================
 // Chairs — Schema, DTOs e Tipos
@@ -114,6 +115,7 @@ export const createChairBodySchema = z
     acquisitionDate: z
       .string()
       .regex(dateRegex, 'acquisitionDate deve ser YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'acquisitionDate inexistente no calendario')
       .nullable()
       .optional(),
 
@@ -159,6 +161,7 @@ export const updateChairBodySchema = z
     acquisitionDate: z
       .string()
       .regex(dateRegex, 'acquisitionDate deve ser YYYY-MM-DD')
+      .refine(isValidCalendarDate, 'acquisitionDate inexistente no calendario')
       .nullable()
       .optional(),
 

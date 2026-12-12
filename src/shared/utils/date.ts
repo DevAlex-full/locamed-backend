@@ -138,3 +138,30 @@ export function startOfYear(date: Date): Date {
 export function endOfYear(date: Date): Date {
   return new Date(date.getFullYear(), 11, 31)
 }
+
+const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+
+// Valida uma data de calendario no formato YYYY-MM-DD.
+//
+// Date.parse normaliza datas impossiveis (2026-02-30 vira 2026-03-02), entao
+// os componentes precisam ser conferidos depois da conversao para UTC.
+export function isValidCalendarDate(value: string): boolean {
+  const match = CALENDAR_DATE_PATTERN.exec(value)
+  if (!match) return false
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+
+  const date = new Date(0)
+  // setUTCFullYear evita o deslocamento de anos 0-99 para 1900-1999.
+  date.setUTCFullYear(year, month - 1, day)
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  )
+}
