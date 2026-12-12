@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NotFoundError } from '@/shared/errors'
 import { AsaasWebhookService } from '@/modules/financial/asaas/services/asaas.webhook.service'
 import type { FinancialService } from '@/modules/financial/services/financial.service'
 import type { FinancialTransactionDto } from '@/modules/financial/financial.schema'
 import type { AsaasWebhookPayload } from '@/modules/financial/asaas/types/asaas.types'
+import type { WebhookEvent } from '@prisma/client'
 
 const companyId = 'aa5c5ea1-b3c1-4a0d-a0af-c9b2d4306710'
 
@@ -25,6 +27,7 @@ const transaction: FinancialTransactionDto = {
 }
 
 const payload: AsaasWebhookPayload = {
+  id: 'evt_123',
   event: 'PAYMENT_RECEIVED',
   payment: {
     id: 'pay_123',
@@ -32,24 +35,60 @@ const payload: AsaasWebhookPayload = {
   },
 }
 
+function makeEvent(overrides: Partial<WebhookEvent> = {}): WebhookEvent {
+  return {
+    id: 'webhook-event-1',
+    provider: 'asaas',
+    event_id: 'evt_123',
+    event_type: 'PAYMENT_RECEIVED',
+    payload: {},
+    processed_at: null,
+    error: null,
+    created_at: new Date('2026-12-10T12:00:00.000Z'),
+    ...overrides,
+  }
+}
+
 describe('AsaasWebhookService', () => {
   let confirmPayment: ReturnType<typeof vi.fn>
   let auditLog: ReturnType<typeof vi.fn>
+  let events: {
+    findByEventId: ReturnType<typeof vi.fn>
+    create: ReturnType<typeof vi.fn>
+    claimRetry: ReturnType<typeof vi.fn>
+    markProcessed: ReturnType<typeof vi.fn>
+    markFailed: ReturnType<typeof vi.fn>
+  }
   let service: AsaasWebhookService
 
   beforeEach(() => {
     confirmPayment = vi.fn().mockResolvedValue(transaction)
     auditLog = vi.fn().mockResolvedValue(undefined)
+    events = {
+      findByEventId: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue(makeEvent()),
+      claimRetry: vi.fn().mockResolvedValue(true),
+      markProcessed: vi.fn().mockResolvedValue(undefined),
+      markFailed: vi.fn().mockResolvedValue(undefined),
+    }
     service = new AsaasWebhookService(
       { confirmPayment } as unknown as FinancialService,
       { log: auditLog },
+      events,
     )
   })
 
-  it('confirma pelo Asaas ID e audita com o tenant da transação', async () => {
-    await service.process(payload, null)
+  it('grava o evento antes de confirmar e audita com o tenant da transação', async () => {
+    const result = await service.process(payload, null)
 
+    expect(result.status).toBe('processed')
+    expect(events.create).toHaveBeenCalledWith(
+      'evt_123',
+      'PAYMENT_RECEIVED',
+      expect.objectContaining({ event: 'PAYMENT_RECEIVED' }),
+    )
     expect(confirmPayment).toHaveBeenCalledWith('pay_123', '250', null)
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
     expect(auditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         companyId,
@@ -57,12 +96,83 @@ describe('AsaasWebhookService', () => {
         entityId: 'pay_123',
       }),
     )
+    expect(events.create.mock.invocationCallOrder[0]).toBeLessThan(
+      confirmPayment.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('não reprocessa evento já concluído', async () => {
+    events.findByEventId.mockResolvedValue(
+      makeEvent({ processed_at: new Date('2026-12-10T13:00:00.000Z') }),
+    )
+
+    const result = await service.process(payload, null)
+
+    expect(result.status).toBe('duplicate')
+    expect(events.create).not.toHaveBeenCalled()
+    expect(confirmPayment).not.toHaveBeenCalled()
+    expect(auditLog).not.toHaveBeenCalled()
+    expect(events.markProcessed).not.toHaveBeenCalled()
+  })
+
+  it('trata colisão da constraint única como entrega duplicada', async () => {
+    events.create.mockResolvedValue(null)
+
+    const result = await service.process(payload, null)
+
+    expect(result.status).toBe('duplicate')
+    expect(confirmPayment).not.toHaveBeenCalled()
+    expect(auditLog).not.toHaveBeenCalled()
+  })
+
+  it('ignora cobrança desconhecida sem auditar outra empresa', async () => {
+    confirmPayment.mockRejectedValue(new NotFoundError('Transação financeira'))
+
+    const result = await service.process(payload, null)
+
+    expect(result).toMatchObject({ status: 'ignored', reason: 'unknown_transaction' })
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+    expect(events.markFailed).not.toHaveBeenCalled()
+    expect(auditLog).not.toHaveBeenCalled()
+  })
+
+  it('marca erro e propaga falha para permitir nova entrega', async () => {
+    confirmPayment.mockRejectedValue(new Error('falha temporária'))
+
+    await expect(service.process(payload, null)).rejects.toThrow('falha temporária')
+    expect(events.markFailed).toHaveBeenCalledWith('webhook-event-1', 'falha temporária')
+    expect(events.markProcessed).not.toHaveBeenCalled()
+  })
+
+  it('permite retry de evento que ficou com erro', async () => {
+    events.findByEventId.mockResolvedValue(makeEvent({ error: 'falha anterior' }))
+
+    const result = await service.process(payload, null)
+
+    expect(result.status).toBe('processed')
+    expect(events.claimRetry).toHaveBeenCalledWith('webhook-event-1')
+    expect(events.create).not.toHaveBeenCalled()
+    expect(confirmPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it('recupera evento antigo interrompido antes de ser marcado com erro', async () => {
+    events.findByEventId.mockResolvedValue(
+      makeEvent({ created_at: new Date(Date.now() - 10 * 60 * 1000) }),
+    )
+
+    const result = await service.process(payload, null)
+
+    expect(result.status).toBe('processed')
+    expect(events.claimRetry).toHaveBeenCalledWith('webhook-event-1')
+    expect(confirmPayment).toHaveBeenCalledTimes(1)
   })
 
   it('ignora eventos sem confirmação de pagamento', async () => {
-    await service.process({ ...payload, event: 'PAYMENT_UPDATED' }, null)
+    const result = await service.process({ ...payload, event: 'PAYMENT_UPDATED' }, null)
 
+    expect(result).toMatchObject({ status: 'ignored', reason: 'unsupported_event' })
     expect(confirmPayment).not.toHaveBeenCalled()
     expect(auditLog).not.toHaveBeenCalled()
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
   })
 })

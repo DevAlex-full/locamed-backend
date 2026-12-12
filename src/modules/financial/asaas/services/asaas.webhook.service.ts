@@ -1,42 +1,124 @@
-import { AsaasWebhookPayload } from '../types/asaas.types'
-import { FinancialService } from '../../services/financial.service'
+import { timingSafeEqual } from 'node:crypto'
+import type { Prisma, WebhookEvent } from '@prisma/client'
+import { env } from '@/config/env'
+import { NotFoundError } from '@/shared/errors'
 import { auditService as defaultAuditService } from '@/modules/audit/audit.service'
+import type { FinancialTransactionDto } from '@/modules/financial/financial.schema'
+import { FinancialService } from '../../services/financial.service'
+import type { AsaasWebhookPayload } from '../types/asaas.types'
+import {
+  AsaasWebhookRepository,
+  WEBHOOK_STALE_AFTER_MS,
+  type WebhookEventStore,
+} from '../repositories/asaas.webhook.repository'
 
 type AuditLogger = Pick<typeof defaultAuditService, 'log'>
+
+export type AsaasWebhookProcessResult =
+  | { status: 'processed' }
+  | { status: 'duplicate' }
+  | { status: 'ignored'; reason: 'unknown_transaction' | 'unsupported_event' }
 
 export class AsaasWebhookService {
   constructor(
     private readonly financialService: FinancialService,
     private readonly auditService: AuditLogger = defaultAuditService,
+    private readonly events: WebhookEventStore = new AsaasWebhookRepository(),
   ) {}
 
   validateToken(token: string | undefined): boolean {
-    const secretToken = process.env.ASAAS_WEBHOOK_TOKEN || 'default_secret_token'
-    return token === secretToken
+    if (!token) return false
+
+    const received = Buffer.from(token)
+    const expected = Buffer.from(env.ASAAS_WEBHOOK_TOKEN)
+    return received.length === expected.length && timingSafeEqual(received, expected)
   }
 
-  async process(payload: AsaasWebhookPayload, userId: string | null = null): Promise<void> {
-    // Neste incremento somente pagamentos recebidos alteram o financeiro.
-    // Demais eventos continuam fora do escopo e não geram auditoria sem tenant.
-    if (payload.event !== 'PAYMENT_RECEIVED' || !payload.payment) {
-      return
+  async process(
+    payload: AsaasWebhookPayload,
+    userId: string | null = null,
+  ): Promise<AsaasWebhookProcessResult> {
+    const eventId = this.eventId(payload)
+    if (!eventId) {
+      return { status: 'ignored', reason: 'unsupported_event' }
     }
 
-    // O tenant NUNCA vem do payload nem de um UUID zero: a transação encontrada
-    // pelo asaas_id é a fonte do company_id.
-    const transaction = await this.financialService.confirmPayment(
-      payload.payment.id,
-      String(payload.payment.value),
-      userId,
-    )
+    const event = await this.claimEvent(eventId, payload)
+    if (!event) return { status: 'duplicate' }
 
-    await this.auditService.log({
-      userId,
-      companyId: transaction.company_id,
-      action: 'UPDATE',
-      entity: 'AsaasWebhook',
-      entityId: payload.payment.id,
-      newValues: { event: payload.event, transactionId: transaction.id },
-    })
+    try {
+      if (payload.event !== 'PAYMENT_RECEIVED' || !payload.payment) {
+        await this.events.markProcessed(event.id)
+        return { status: 'ignored', reason: 'unsupported_event' }
+      }
+
+      let transaction: FinancialTransactionDto
+      try {
+        // O tenant é derivado exclusivamente da transação localizada pelo Asaas ID.
+        transaction = await this.financialService.confirmPayment(
+          payload.payment.id,
+          String(payload.payment.value),
+          userId,
+        )
+      } catch (error) {
+        if (error instanceof NotFoundError) {
+          await this.events.markProcessed(event.id)
+          return { status: 'ignored', reason: 'unknown_transaction' }
+        }
+        throw error
+      }
+
+      await this.auditService.log({
+        userId,
+        companyId: transaction.company_id,
+        action: 'UPDATE',
+        entity: 'AsaasWebhook',
+        entityId: payload.payment.id,
+        newValues: { event: payload.event, transactionId: transaction.id },
+      })
+      await this.events.markProcessed(event.id)
+      return { status: 'processed' }
+    } catch (error) {
+      await this.events.markFailed(
+        event.id,
+        error instanceof Error ? error.message : 'Erro desconhecido no webhook Asaas',
+      )
+      throw error
+    }
+  }
+
+  private eventId(payload: AsaasWebhookPayload): string | null {
+    if (payload.id) return payload.id
+    if (payload.payment) return `${payload.event}:${payload.payment.id}`
+    return null
+  }
+
+  private async claimEvent(
+    eventId: string,
+    payload: AsaasWebhookPayload,
+  ): Promise<WebhookEvent | null> {
+    const existing = await this.events.findByEventId(eventId)
+    if (existing) {
+      if (existing.processed_at) return null
+
+      const stale =
+        Date.now() - existing.created_at.getTime() > WEBHOOK_STALE_AFTER_MS
+      if (!existing.error && !stale) return null
+
+      return (await this.events.claimRetry(existing.id)) ? existing : null
+    }
+
+    const jsonPayload: Prisma.JsonObject = { event: payload.event }
+    if (payload.id) jsonPayload.id = payload.id
+    if (payload.payment) {
+      jsonPayload.payment = {
+        id: payload.payment.id,
+        value: payload.payment.value,
+      }
+    }
+
+    // Uma reentrega concorrente perde a constraint (provider, event_id) e não
+    // executa a confirmação. Eventos com erro podem ser reivindicados no retry.
+    return this.events.create(eventId, payload.event, jsonPayload)
   }
 }

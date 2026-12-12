@@ -48,11 +48,12 @@ import { z } from 'zod';
 // cobrança (ex.: CUSTOMER_CREATED) precisam ser aceitos e ignorados, não
 // rejeitados com 422.
 export const AsaasWebhookSchema = z.object({
-  event: z.string(),
+  id: z.string().min(1).max(255).optional(),
+  event: z.string().min(1).max(100),
   payment: z
     .object({
-      id: z.string(),
-      value: z.coerce.number(),
+      id: z.string().min(1).max(150),
+      value: z.coerce.number().finite(),
     })
     .optional(),
 });

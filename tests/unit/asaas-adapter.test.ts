@@ -52,7 +52,7 @@ describe('AsaasAdapter', () => {
         headers: expect.objectContaining({
           access_token: 'test-key',
           'Content-Type': 'application/json',
-        }),
+        }) as Record<string, unknown>,
         body: JSON.stringify(customer),
       }),
     )
@@ -152,9 +152,10 @@ describe('AsaasAdapter', () => {
 
 describe('AsaasService', () => {
   it('devolve o resultado tipado da criação de cobrança', async () => {
+    const createPayment = vi.fn().mockResolvedValue({ id: 'pay_123' })
     const adapter: IAsaasAdapter = {
       createCustomer: vi.fn(),
-      createPayment: vi.fn().mockResolvedValue({ id: 'pay_123' }),
+      createPayment,
       getPaymentStatus: vi.fn(),
       refundPayment: vi.fn(),
     }
@@ -164,7 +165,7 @@ describe('AsaasService', () => {
     await expect(
       service.initiatePayment('cus_123', 250, dueDate, 'Locação'),
     ).resolves.toEqual({ id: 'pay_123' })
-    expect(adapter.createPayment).toHaveBeenCalledWith('cus_123', 250, dueDate, 'Locação')
+    expect(createPayment).toHaveBeenCalledWith('cus_123', 250, dueDate, 'Locação')
   })
 
   it('devolve o status consultado sem alterar o contrato', async () => {

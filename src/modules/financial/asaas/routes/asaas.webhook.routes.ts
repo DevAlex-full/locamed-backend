@@ -27,7 +27,20 @@ export const asaasWebhookRoutes: FastifyPluginCallback = (app, _opts, done) => {
 
     // Não há usuário autenticado nem empresa no payload. O usuário de sistema é
     // null e o tenant é derivado da transação localizada pelo Asaas ID.
-    await service.process(payload, null)
+    const result = await service.process(payload, null)
+
+    if (result.status === 'duplicate') {
+      return sendSuccess(reply, { received: true, duplicate: true })
+    }
+
+    if (result.status === 'ignored') {
+      return sendSuccess(
+        reply,
+        { received: true, ignored: true, reason: result.reason },
+        'Evento ignorado',
+        result.reason === 'unknown_transaction' ? 202 : 200,
+      )
+    }
 
     return sendSuccess(reply, { received: true })
   })
