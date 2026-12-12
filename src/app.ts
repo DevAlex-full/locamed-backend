@@ -19,6 +19,7 @@ import { availabilityRoutes } from '@/modules/availability/routes/availability.r
 import { deliveryRoutes } from '@/modules/deliveries/deliveries.routes'
 import { partnerRoutes } from '@/modules/partners/routes/partner.routes'
 import { contractRoutes } from '@/modules/contracts/contracts.routes'
+import { documentRoutes } from '@/modules/documents/documents.routes'
 import { financialRoutes } from '@/modules/financial/financial.routes'
 import { commissionRoutes } from '@/modules/commissions/routes/commission.routes'
 import { chairBlockRoutes } from '@/modules/chair_blocks/chair_blocks.routes'
@@ -112,6 +113,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(deliveryRoutes,    { prefix: '/deliveries' })
   await app.register(partnerRoutes,     { prefix: '/partners' })
   await app.register(contractRoutes,    { prefix: '/contracts' })
+  await app.register(documentRoutes,    { prefix: '/documents' })
   await app.register(commissionRoutes, { prefix: '/commissions' })
   await app.register(financialRoutes,   { prefix: '/financial' })
   await app.register(chairBlockRoutes,  { prefix: '/chair-blocks' })
