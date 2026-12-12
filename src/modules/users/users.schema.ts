@@ -75,6 +75,30 @@ export const updateUserBodySchema = z
 
 export type UpdateUserBody = z.infer<typeof updateUserBodySchema>
 
+// ── Schema de criacao administrativa (POST /users) ───────────────────────────
+// super_admin NAO pode ser criado por esta rota: o enum e explicitamente
+// restrito aos papeis operacionais da empresa. A tentativa retorna 422 no Zod.
+export const createUserBodySchema = z
+  .object({
+    name:  z.string().trim().min(2, 'Nome deve ter no mínimo 2 caracteres').max(255),
+    email: z
+      .string()
+      .trim()
+      .email('E-mail inválido')
+      .max(255)
+      .transform((value) => value.toLowerCase()),
+    password: z
+      .string()
+      .min(8, 'Senha deve ter no mínimo 8 caracteres')
+      .max(72, 'Senha deve ter no máximo 72 caracteres')
+      .regex(/^(?=.*[A-Za-z])(?=.*\d).+$/, 'Senha deve conter letras e números'),
+    role:  z.enum(['admin', 'operator', 'driver', 'medical_partner', 'clinic_partner']),
+    phone: z.string().trim().max(20).nullable().optional(),
+  })
+  .strict('Campos desconhecidos nao sao permitidos')
+
+export type CreateUserBody = z.infer<typeof createUserBodySchema>
+
 // ── Schema de filtros para listagem ─────────────────────────────────────────
 export const listUsersQuerySchema = z.object({
   role:   z.nativeEnum(UserRole).optional(),

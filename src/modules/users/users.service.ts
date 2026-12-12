@@ -1,14 +1,20 @@
+import { randomUUID } from 'node:crypto'
 import { type User } from '@prisma/client'
 import { prisma } from '@/config/database'
-import { NotFoundError, ForbiddenError } from '@/shared/errors'
+import { NotFoundError, ForbiddenError, ConflictError } from '@/shared/errors'
 import { UserRoles } from '@/shared/types/common'
 import { buildPaginatedResult } from '@/shared/utils/pagination'
 import type { AuthenticatedUser, PaginatedResult, PaginationParams } from '@/shared/types/common'
 import { auditService, AuditAction } from '@/modules/audit/audit.service'
 import { UserRepository } from './users.repository'
+import {
+  SupabaseAuthUserProvisioner,
+  type UserProvisioner,
+} from './user-provisioning'
 import type {
   UserDto,
   MeDto,
+  CreateUserBody,
   UpdateUserBody,
   ListUsersQuery,
   UpdateUserData,
@@ -38,12 +44,16 @@ import type {
 //     Tentativa de alterar role/active sem ser admin: 403 Forbidden.
 //     Tentativa de alterar outro usuario sem ser admin: 403 Forbidden.
 //
+//   createUser:
+//     Admin/super_admin cria usuarios da propria empresa (companyId do JWT).
+//     Provisiona no Supabase Auth ANTES de gravar no banco: falha do Auth nao
+//     deixa registro pendente; falha do banco remove o usuario do Auth.
+//     super_admin nao pode ser criado por este fluxo (rejeitado no schema Zod).
+//
 //   Auditoria:
 //     Toda operacao de escrita registra old_values e new_values em audit_logs.
 //     Apenas campos relevantes (sem dados sensiveis como tokens ou senhas).
 // =============================================================================
-
-const repository = new UserRepository(prisma)
 
 // ── Contexto de request para auditoria ───────────────────────────────────────
 export interface RequestContext {
@@ -74,10 +84,16 @@ function toDto(user: User): UserDto {
 
 // ── Service ───────────────────────────────────────────────────────────────────
 
-export const usersService = {
+export class UsersService {
+  constructor(
+    private readonly repository: UserRepository = new UserRepository(prisma),
+    private readonly auth: UserProvisioner = new SupabaseAuthUserProvisioner(),
+    private readonly audit: Pick<typeof auditService, 'log'> = auditService,
+  ) {}
+
   // GET /me — dados do usuario autenticado + empresa
   async getMe(userId: string, companyId: string): Promise<MeDto> {
-    const user = await repository.findByIdWithCompany(userId, companyId)
+    const user = await this.repository.findByIdWithCompany(userId, companyId)
 
     if (!user) {
       // Nao deveria acontecer — se chegou aqui, o JWT e valido mas o usuario
@@ -94,7 +110,7 @@ export const usersService = {
         active: user.company.active,
       },
     }
-  },
+  }
 
   // GET /users — listagem (apenas admin/super_admin, enforced na rota)
   async findAll(
@@ -106,7 +122,7 @@ export const usersService = {
       limit: filters.limit,
     }
 
-    const { data, total } = await repository.findAll(
+    const { data, total } = await this.repository.findAll(
       companyId,
       {
         role:   filters.role,
@@ -117,7 +133,7 @@ export const usersService = {
     )
 
     return buildPaginatedResult(data.map(toDto), total, pagination)
-  },
+  }
 
   // GET /users/:id — admin ve qualquer usuario, usuario ve apenas si mesmo
   async findById(
@@ -130,11 +146,70 @@ export const usersService = {
       throw new ForbiddenError('Acesso negado.')
     }
 
-    const user = await repository.findById(id, companyId)
+    const user = await this.repository.findById(id, companyId)
     if (!user) throw new NotFoundError('Usuario')
 
     return toDto(user)
-  },
+  }
+
+  // POST /users — criacao administrativa com provisionamento no Auth
+  async createUser(
+    companyId: string,
+    requestingUser: AuthenticatedUser,
+    body: CreateUserBody,
+    ctx: RequestContext,
+  ): Promise<UserDto> {
+    const existing = await this.repository.findByEmail(body.email, companyId)
+    if (existing) {
+      throw new ConflictError('Já existe um usuário com este e-mail na empresa.')
+    }
+
+    // O id do banco e o id do Auth precisam ser o mesmo (JWT `sub`).
+    const id = randomUUID()
+
+    await this.auth.createUser({
+      id,
+      email:     body.email,
+      password:  body.password,
+      name:      body.name,
+      companyId,
+      role:      body.role,
+    })
+
+    let user: User
+    try {
+      user = await this.repository.create({
+        id,
+        company_id: companyId,
+        name:       body.name,
+        email:      body.email,
+        role:       body.role,
+        ...(body.phone !== undefined && { phone: body.phone }),
+      })
+    } catch (error) {
+      // Compensacao: o banco falhou depois do Auth — remove o usuario criado.
+      await this.auth.deleteUser(id)
+      throw error
+    }
+
+    await this.audit.log({
+      companyId,
+      userId:    requestingUser.id,
+      action:    AuditAction.CREATE,
+      entity:    'users',
+      entityId:  id,
+      newValues: {
+        name:   user.name,
+        email:  user.email,
+        role:   user.role,
+        active: user.active,
+      },
+      ip:        ctx.ip ?? null,
+      userAgent: ctx.userAgent ?? null,
+    })
+
+    return toDto(user)
+  }
 
   // PATCH /users/:id — atualizacao com protecao de role e auditoria
   async update(
@@ -160,7 +235,7 @@ export const usersService = {
     }
 
     // Buscar estado atual para auditoria e validacao
-    const existing = await repository.findById(id, companyId)
+    const existing = await this.repository.findById(id, companyId)
     if (!existing) throw new NotFoundError('Usuario')
 
     // Montar payload de update — campos admin-only so incluidos se for admin
@@ -172,10 +247,10 @@ export const usersService = {
       ...(admin && body.active !== undefined ? { active: body.active } : {}),
     }
 
-    const updated = await repository.update(id, updateData)
+    const updated = await this.repository.update(id, updateData)
 
     // Registrar auditoria — apenas campos que foram efetivamente alterados
-    await auditService.log({
+    await this.audit.log({
       companyId,
       userId:    requestingUser.id,
       action:    AuditAction.UPDATE,
@@ -198,5 +273,7 @@ export const usersService = {
     })
 
     return toDto(updated)
-  },
+  }
 }
+
+export const usersService = new UsersService()

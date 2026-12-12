@@ -2,9 +2,10 @@ import { type FastifyPluginCallback } from 'fastify'
 import { authenticate } from '@/shared/middleware/authenticate'
 import { authorize } from '@/shared/middleware/authorize'
 import { UserRoles } from '@/shared/types/common'
-import { sendSuccess, sendPaginated } from '@/shared/utils/response'
+import { sendSuccess, sendCreated, sendPaginated } from '@/shared/utils/response'
 import { usersService } from './users.service'
 import {
+  createUserBodySchema,
   updateUserBodySchema,
   listUsersQuerySchema,
   userParamsSchema,
@@ -127,6 +128,47 @@ export const userRoutes: FastifyPluginCallback = (app, _opts, done) => {
       const filters = listUsersQuerySchema.parse(request.query)
       const result  = await usersService.findAll(request.user!.companyId, filters)
       return sendPaginated(reply, result)
+    },
+  )
+
+  // POST /users — criacao administrativa (admin e super_admin)
+  // O tenant vem do JWT; o usuario e provisionado no Supabase Auth e no banco.
+  app.post(
+    '/',
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.ADMIN, UserRoles.SUPER_ADMIN]),
+      ],
+      schema: {
+        tags:        ['Users'],
+        summary:     'Criar usuario da empresa',
+        description: 'Cria o usuario no Supabase Auth e no banco, na empresa do administrador autenticado.',
+        security:    [{ BearerAuth: [] }],
+        body: {
+          type: 'object',
+          properties: {
+            name:     { type: 'string' },
+            email:    { type: 'string' },
+            password: { type: 'string' },
+            role:     { type: 'string' },
+            phone:    { type: 'string', nullable: true },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const body   = createUserBodySchema.parse(request.body)
+      const result = await usersService.createUser(
+        request.user!.companyId,
+        request.user!,
+        body,
+        {
+          ip:        request.ip,
+          userAgent: request.headers['user-agent'] ?? null,
+        },
+      )
+      return sendCreated(reply, result, 'Usuario criado com sucesso.')
     },
   )
 

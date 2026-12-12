@@ -82,6 +82,19 @@ export class UserRepository {
     return { data, total }
   }
 
+  // Busca por e-mail dentro da empresa — usado para evitar duplicidade antes
+  // de provisionar o usuario no Supabase Auth.
+  async findByEmail(email: string, companyId: string): Promise<User | null> {
+    return this.db.user.findFirst({
+      where: { email, company_id: companyId, deleted_at: null },
+    })
+  }
+
+  // Cria usuario — id e company_id vem do service (o id e o mesmo do Auth)
+  async create(data: Prisma.UserUncheckedCreateInput): Promise<User> {
+    return this.db.user.create({ data })
+  }
+
   // Atualiza usuario por id — company_id verificado no service antes desta chamada
   async update(id: string, data: UpdateUserData): Promise<User> {
     return this.db.user.update({
