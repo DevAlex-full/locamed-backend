@@ -3,18 +3,21 @@
 // =============================================================================
 //
 // A reserva precisa pertencer à empresa antes da criação do contrato, a versão
-// não pode se repetir e contrato assinado é imutável. O campo `notes` aceito
-// pelo frontend não é persistido: o modelo Contract ainda não tem essa coluna.
+// é sempre a próxima da reserva (max+1), definida pelo servidor, e contrato
+// assinado é imutável. O campo `notes` aceito pelo frontend não é persistido:
+// o modelo Contract ainda não tem essa coluna. O storageUrl precisa ser o
+// caminho de um documento enviado pelo próprio tenant (POST /documents).
 // =============================================================================
 
 import Fastify, { type FastifyInstance } from 'fastify'
-import type { Contract } from '@prisma/client'
+import { Prisma, type Contract } from '@prisma/client'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ConflictError, NotFoundError } from '@/shared/errors'
+import { ConflictError, NotFoundError, ValidationError } from '@/shared/errors'
 
 const COMPANY_ID = 'aa5c5ea1-b3c1-4a0d-a0af-c9b2d4306710'
 const OTHER_COMPANY_ID = 'bb5c5ea1-b3c1-4a0d-a0af-c9b2d4306710'
 const CONTRACT_ID = '9bc4d3a2-47a1-4c7f-b83a-e72b18ef01c5'
+const DOCUMENT_ID = '1b4d3a2c-57a1-4c7f-b83a-e72b18ef01c5'
 const RESERVATION_ID = 'c64b2ea1-4b61-4e8b-a2cb-88ce50cc20a1'
 
 const mocks = vi.hoisted(() => ({
@@ -25,6 +28,13 @@ const mocks = vi.hoisted(() => ({
   contractCount: vi.fn(),
   reservationFindFirst: vi.fn(),
   auditLog: vi.fn(),
+  assertDocument: vi.fn(),
+}))
+
+vi.mock('@/modules/documents/documents.service', () => ({
+  DocumentsService: class {
+    assertDocumentInCompany = mocks.assertDocument
+  },
 }))
 
 vi.mock('@/config/database', () => ({
@@ -45,16 +55,18 @@ vi.mock('@/modules/audit/audit.service', () => ({
 }))
 
 vi.mock('@/shared/middleware/authenticate', () => ({
-  authenticate: async (
+  authenticate: (
     request: { headers: { authorization?: string }; user?: unknown },
     reply: { status: (code: number) => { send: (body: unknown) => unknown } },
-  ) => {
+  ): Promise<unknown> => {
     if (!request.headers.authorization) {
-      return reply.status(401).send({
-        success: false,
-        error: 'UNAUTHORIZED',
-        message: 'Token não fornecido',
-      })
+      return Promise.resolve(
+        reply.status(401).send({
+          success: false,
+          error: 'UNAUTHORIZED',
+          message: 'Token não fornecido',
+        }),
+      )
     }
     request.user = {
       id: 'user-1',
@@ -62,6 +74,7 @@ vi.mock('@/shared/middleware/authenticate', () => ({
       role: 'admin',
       email: 'test@example.com',
     }
+    return Promise.resolve()
   },
 }))
 
@@ -89,7 +102,7 @@ function makeContract(overrides: Partial<Contract> = {}): Contract {
 
 const createBody = {
   reservationId: RESERVATION_ID,
-  storageUrl: 'https://storage.example.com/contrato.pdf',
+  storageUrl: `${COMPANY_ID}/${DOCUMENT_ID}`,
 }
 
 describe('ContractService', () => {
@@ -103,6 +116,7 @@ describe('ContractService', () => {
     mocks.contractCreate.mockResolvedValue(makeContract())
     mocks.contractUpdate.mockResolvedValue(makeContract())
     mocks.contractCount.mockResolvedValue(0)
+    mocks.assertDocument.mockResolvedValue(undefined)
   })
 
   it('não cria contrato para reserva de outra empresa', async () => {
@@ -114,13 +128,52 @@ describe('ContractService', () => {
     expect(mocks.contractCreate).not.toHaveBeenCalled()
   })
 
-  it('rejeita versão duplicada na mesma reserva', async () => {
-    mocks.contractFindMany.mockResolvedValue([makeContract()])
+  it('cria a próxima versão da reserva (max+1), sem aceitar versão do cliente', async () => {
+    mocks.contractFindMany.mockResolvedValue([
+      makeContract({ version: 3 }),
+      makeContract({ version: 1 }),
+    ])
+    mocks.contractCreate.mockResolvedValue(makeContract({ version: 4 }))
+
+    const contract = await service.createContract('user-1', COMPANY_ID, createBody)
+
+    expect(contract.version).toBe(4)
+    expect(mocks.contractCreate).toHaveBeenCalledWith({
+      data: {
+        company_id: COMPANY_ID,
+        reservation_id: RESERVATION_ID,
+        version: 4,
+        storage_url: createBody.storageUrl,
+      },
+    })
+  })
+
+  it('exige documento do próprio tenant já enviado ao storage', async () => {
+    await service.createContract('user-1', COMPANY_ID, createBody)
+
+    expect(mocks.assertDocument).toHaveBeenCalledWith(COMPANY_ID, createBody.storageUrl)
+  })
+
+  it('não cria contrato quando o documento não existe no storage', async () => {
+    mocks.assertDocument.mockRejectedValue(new ValidationError('Documento não encontrado.'))
+
+    await expect(
+      service.createContract('user-1', COMPANY_ID, createBody),
+    ).rejects.toBeInstanceOf(ValidationError)
+    expect(mocks.contractCreate).not.toHaveBeenCalled()
+  })
+
+  it('converte colisão de versão concorrente em ConflictError', async () => {
+    mocks.contractCreate.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: '5.0.0',
+      }),
+    )
 
     await expect(
       service.createContract('user-1', COMPANY_ID, createBody),
     ).rejects.toBeInstanceOf(ConflictError)
-    expect(mocks.contractCreate).not.toHaveBeenCalled()
   })
 
   it('cria contrato com o tenant da sessão', async () => {
@@ -225,6 +278,7 @@ describe('rotas de contratos', () => {
     mocks.reservationFindFirst.mockResolvedValue({ id: RESERVATION_ID })
     mocks.contractFindMany.mockResolvedValue([])
     mocks.contractCreate.mockResolvedValue(makeContract())
+    mocks.assertDocument.mockResolvedValue(undefined)
   })
 
   it('POST /contracts cria contrato com payload válido', async () => {
@@ -236,7 +290,8 @@ describe('rotas de contratos', () => {
     })
 
     expect(response.statusCode).toBe(201)
-    expect(response.json().data.id).toBe(CONTRACT_ID)
+    const body: { data: { id: string } } = response.json()
+    expect(body.data.id).toBe(CONTRACT_ID)
   })
 
   it('POST /contracts rejeita company_id enviado pelo cliente', async () => {
@@ -245,6 +300,30 @@ describe('rotas de contratos', () => {
       url: '/contracts',
       headers: { authorization: 'Bearer token' },
       payload: { ...createBody, company_id: OTHER_COMPANY_ID },
+    })
+
+    expect(response.statusCode).toBe(422)
+    expect(mocks.contractCreate).not.toHaveBeenCalled()
+  })
+
+  it('POST /contracts rejeita version enviado pelo cliente', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/contracts',
+      headers: { authorization: 'Bearer token' },
+      payload: { ...createBody, version: 7 },
+    })
+
+    expect(response.statusCode).toBe(422)
+    expect(mocks.contractCreate).not.toHaveBeenCalled()
+  })
+
+  it('POST /contracts rejeita URL arbitraria como documento', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/contracts',
+      headers: { authorization: 'Bearer token' },
+      payload: { ...createBody, storageUrl: 'https://storage.locamed.com/mock-contract.pdf' },
     })
 
     expect(response.statusCode).toBe(422)

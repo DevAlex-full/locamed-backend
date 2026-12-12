@@ -21,6 +21,7 @@ import { logger } from '@/shared/utils/logger'
 export interface DocumentStorage {
   upload(path: string, data: Buffer, mimeType: string): Promise<void>
   createSignedUrl(path: string, expiresInSeconds: number): Promise<string>
+  exists(path: string): Promise<boolean>
 }
 
 export interface UploadDocumentInput {
@@ -39,6 +40,11 @@ export interface DocumentDto {
 }
 
 const ALLOWED_MIME_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg'])
+
+// Caminho de documento: `{company_id}/{document_id}`. O prefixo e sempre o
+// tenant, de modo que uma referencia de outra empresa nunca e aceita.
+const DOCUMENT_PATH_PATTERN =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
 // URL assinada curta: suficiente para o navegador iniciar o download.
 const SIGNED_URL_TTL_SECONDS = 120
@@ -75,6 +81,27 @@ export class SupabaseDocumentStorage implements DocumentStorage {
       )
     }
     return data.signedUrl
+  }
+
+  async exists(path: string): Promise<boolean> {
+    const separator = path.lastIndexOf('/')
+    const folder = path.slice(0, separator)
+    const name = path.slice(separator + 1)
+
+    const { data, error } = await this.bucket().list(folder, { search: name, limit: 10 })
+    if (error) {
+      logger.error(
+        { path, message: error.message },
+        'Falha ao consultar documento no storage',
+      )
+      throw new AppError(
+        'Não foi possível consultar o documento.',
+        502,
+        'STORAGE_LOOKUP_FAILED',
+      )
+    }
+
+    return (data ?? []).some((file) => file.name === name)
   }
 }
 
@@ -119,5 +146,24 @@ export class DocumentsService {
     this.ensureConfigured()
     // O prefixo do tenant e sempre o da sessao, nunca o do parametro.
     return this.storage.createSignedUrl(`${companyId}/${id}`, SIGNED_URL_TTL_SECONDS)
+  }
+
+  // Garante que a referencia aponte para um documento ja enviado por este
+  // tenant: o caminho precisa ter o prefixo da empresa e o objeto precisa
+  // existir no bucket.
+  async assertDocumentInCompany(companyId: string, reference: string): Promise<void> {
+    const match = DOCUMENT_PATH_PATTERN.exec(reference)
+    if (!match || match[1] !== companyId) {
+      throw new ValidationError(
+        'Documento inválido: use o caminho retornado por POST /documents.',
+      )
+    }
+
+    this.ensureConfigured()
+
+    const found = await this.storage.exists(reference)
+    if (!found) {
+      throw new ValidationError('Documento não encontrado no armazenamento.')
+    }
   }
 }

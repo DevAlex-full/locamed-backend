@@ -16,7 +16,8 @@ const DOCUMENT_ID = '9bc4d3a2-47a1-4c7f-b83a-e72b18ef01c5'
 describe('DocumentsService', () => {
   const upload = vi.fn<DocumentStorage['upload']>()
   const createSignedUrl = vi.fn<DocumentStorage['createSignedUrl']>()
-  const storage: DocumentStorage = { upload, createSignedUrl }
+  const exists = vi.fn<DocumentStorage['exists']>()
+  const storage: DocumentStorage = { upload, createSignedUrl, exists }
 
   let service: DocumentsService
 
@@ -25,6 +26,7 @@ describe('DocumentsService', () => {
     service = new DocumentsService(storage)
     upload.mockResolvedValue(undefined)
     createSignedUrl.mockResolvedValue('https://storage.test/signed/documento')
+    exists.mockResolvedValue(true)
   })
 
   it('envia o documento para um caminho isolado pelo tenant', async () => {
@@ -92,5 +94,42 @@ describe('DocumentsService', () => {
     } finally {
       env.SUPABASE_STORAGE_BUCKET = previousBucket
     }
+  })
+
+  describe('assertDocumentInCompany', () => {
+    it('aceita o caminho de um documento existente do proprio tenant', async () => {
+      const path = `${COMPANY_ID}/${DOCUMENT_ID}`
+
+      await expect(service.assertDocumentInCompany(COMPANY_ID, path)).resolves.toBeUndefined()
+      expect(exists).toHaveBeenCalledWith(path)
+    })
+
+    it('rejeita caminho de outro tenant sem consultar o storage', async () => {
+      await expect(
+        service.assertDocumentInCompany(
+          COMPANY_ID,
+          `bb5c5ea1-b3c1-4a0d-a0af-c9b2d4306710/${DOCUMENT_ID}`,
+        ),
+      ).rejects.toMatchObject({ statusCode: 422 })
+      expect(exists).not.toHaveBeenCalled()
+    })
+
+    it('rejeita URL arbitraria sem consultar o storage', async () => {
+      await expect(
+        service.assertDocumentInCompany(
+          COMPANY_ID,
+          'https://storage.locamed.com/mock-contract.pdf',
+        ),
+      ).rejects.toMatchObject({ statusCode: 422 })
+      expect(exists).not.toHaveBeenCalled()
+    })
+
+    it('rejeita documento inexistente no storage', async () => {
+      exists.mockResolvedValue(false)
+
+      await expect(
+        service.assertDocumentInCompany(COMPANY_ID, `${COMPANY_ID}/${DOCUMENT_ID}`),
+      ).rejects.toMatchObject({ statusCode: 422 })
+    })
   })
 })

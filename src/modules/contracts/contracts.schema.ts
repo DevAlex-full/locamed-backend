@@ -3,12 +3,21 @@ import type { Contract as PrismaContract } from '@prisma/client'
 
 export type Contract = PrismaContract
 
-// O tenant nunca entra no payload: company_id vem exclusivamente do JWT.
+// O tenant nunca entra no payload: company_id vem exclusivamente do JWT e a
+// versao e sempre calculada pelo servidor (max+1 da reserva).
+// storageUrl e o caminho do documento retornado por POST /documents
+// (`{company_id}/{document_id}`); o formato e validado aqui e a existencia do
+// objeto no bucket e verificada no servico, com o tenant do JWT.
+const DOCUMENT_PATH_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export const contractSchema = z
   .object({
     reservationId: z.string().uuid('Reserva obrigatoria'),
-    version: z.number().int().min(1).default(1),
-    storageUrl: z.string().url('URL do documento obrigatoria'),
+    storageUrl: z
+      .string()
+      .max(1000)
+      .regex(DOCUMENT_PATH_PATTERN, 'Caminho do documento invalido'),
   })
   .strict()
 

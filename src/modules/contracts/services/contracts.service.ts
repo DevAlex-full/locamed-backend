@@ -1,6 +1,8 @@
+import { Prisma } from '@prisma/client'
 import { ConflictError, NotFoundError } from '@/shared/errors'
 import type { PaginatedResult } from '@/shared/types/common'
 import { auditService as defaultAuditService } from '@/modules/audit/audit.service'
+import { DocumentsService } from '@/modules/documents/documents.service'
 import type {
   Contract,
   ContractFilters,
@@ -13,6 +15,7 @@ export class ContractService {
   constructor(
     private readonly repository: IContractRepository,
     private readonly audit = defaultAuditService,
+    private readonly documents: Pick<DocumentsService, 'assertDocumentInCompany'> = new DocumentsService(),
   ) {}
 
   async createContract(
@@ -24,18 +27,29 @@ export class ContractService {
     const reservation = await this.repository.findReservation(data.reservationId, companyId)
     if (!reservation) throw new NotFoundError('Reserva')
 
-    const version = data.version ?? 1
-    const existing = await this.repository.findByReservation(data.reservationId, companyId)
-    if (existing.some((contract) => contract.version === version)) {
-      throw new ConflictError('Ja existe um contrato com esta versao para a reserva.')
-    }
+    // O documento precisa existir no bucket e pertencer a esta empresa.
+    await this.documents.assertDocumentInCompany(companyId, data.storageUrl)
 
-    const contract = await this.repository.create({
-      company_id: companyId,
-      reservation_id: data.reservationId,
-      version,
-      storage_url: data.storageUrl,
-    })
+    // A versao e calculada pelo servidor: proxima versao da reserva (max+1).
+    const existing = await this.repository.findByReservation(data.reservationId, companyId)
+    const version = existing.reduce((max, contract) => Math.max(max, contract.version), 0) + 1
+
+    let contract: Contract
+    try {
+      contract = await this.repository.create({
+        company_id: companyId,
+        reservation_id: data.reservationId,
+        version,
+        storage_url: data.storageUrl,
+      })
+    } catch (error) {
+      // A constraint unica (reservation_id, version) protege contra duas
+      // criacoes concorrentes; a aplicacao devolve conflito, nao erro 500.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictError('Ja existe um contrato com esta versao para a reserva.')
+      }
+      throw error
+    }
 
     await this.audit.log({
       userId,
