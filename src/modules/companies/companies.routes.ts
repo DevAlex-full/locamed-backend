@@ -101,6 +101,7 @@ export const companyRoutes: FastifyPluginCallback = (app, _opts, done) => {
             city:         { type: 'string', nullable: true },
             state:        { type: 'string', nullable: true },
             zipCode:      { type: 'string', nullable: true },
+            settings:     { type: 'object', description: 'Configuracoes da empresa (merge com o conteudo atual)' },
           },
         },
       },

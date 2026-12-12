@@ -82,7 +82,22 @@ export interface UpdateCompanyData {
   city?:         string | null
   state?:        string | null
   zip_code?:     string | null  // snake_case para alinhar com o banco
+  settings?:     Prisma.InputJsonObject
 }
+
+// ── Configuracoes da empresa ─────────────────────────────────────────────────
+// companies.settings e um JSON ja existente no schema Prisma (sem migration).
+// Apenas chaves conhecidas sao aceitas — o resto e rejeitado pelo Zod.
+export const companySettingsSchema = z
+  .object({
+    emailNotifications: z.boolean().optional(),
+    reservationReminders: z.boolean().optional(),
+    defaultRentalDays: z.number().int().min(1).max(365).optional(),
+    contractNotes: z.string().trim().max(2000).optional(),
+  })
+  .strict('Configuracoes desconhecidas nao sao permitidas')
+
+export type CompanySettings = z.infer<typeof companySettingsSchema>
 
 // ── Schema de atualizacao HTTP ────────────────────────────────────────────────
 // document (CNPJ) nao e editavel — identificador legal da empresa
@@ -158,6 +173,9 @@ export const updateCompanyBodySchema = z
       .max(9)
       .nullable()
       .optional(),
+
+    // Configuracoes (JSON) — merge com o conteudo atual no service
+    settings: companySettingsSchema.optional(),
   })
   .strict('Campos desconhecidos nao sao permitidos')
 

@@ -1,11 +1,14 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/config/database'
 import { NotFoundError } from '@/shared/errors'
 import type { AuthenticatedUser } from '@/shared/types/common'
 import { auditService, AuditAction } from '@/modules/audit/audit.service'
+import { jsonToRecord } from '@/modules/audit/audit.schema'
 import { CompanyRepository } from './companies.repository'
 import {
   companyToDto,
   type CompanyDto,
+  type CompanySettings,
   type UpdateCompanyBody,
   type UpdateCompanyData,
 } from './companies.schema'
@@ -30,6 +33,13 @@ import type { RequestContext } from '@/modules/users/users.service'
 // =============================================================================
 
 const repository = new CompanyRepository(prisma)
+
+// Remove chaves com valor undefined antes de gravar no JSON do banco
+function stripUndefined(settings: CompanySettings): Prisma.InputJsonObject {
+  return Object.fromEntries(
+    Object.entries(settings).filter(([, value]) => value !== undefined),
+  ) as Prisma.InputJsonObject
+}
 
 export const companiesService = {
   // GET /companies/current
@@ -62,6 +72,13 @@ export const companiesService = {
       ...(body.city         !== undefined ? { city:         body.city }         : {}),
       ...(body.state        !== undefined ? { state:        body.state }        : {}),
       ...(body.zipCode      !== undefined ? { zip_code:     body.zipCode }      : {}),
+      // Configuracoes: merge com o conteudo atual — nunca sobrescreve tudo
+      ...(body.settings !== undefined && {
+        settings: {
+          ...(jsonToRecord(existing.settings) ?? {}),
+          ...stripUndefined(body.settings),
+        } as Prisma.InputJsonObject,
+      }),
     }
 
     const updated = await repository.update(companyId, updateData)

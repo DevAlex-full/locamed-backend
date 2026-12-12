@@ -37,6 +37,7 @@ export class CompanyRepository {
         ...(data.city         !== undefined && { city:         data.city }),
         ...(data.state        !== undefined && { state:        data.state }),
         ...(data.zip_code     !== undefined && { zip_code:     data.zip_code }),
+        ...(data.settings     !== undefined && { settings:     data.settings }),
       },
     })
   }
