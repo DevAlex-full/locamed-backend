@@ -104,6 +104,15 @@ isso os documentos canônicos em `docs/` são mantidos fora do Git e replicados 
   recomendação, dependências e critério de aceite), matriz de gates, riscos de
   lançamento, pendências de credenciais reais e plano da Etapa 5.
 - **Não há evidência suficiente para declarar prontidão comercial.**
+- **Entrega Git da Etapa 4 (exclusivamente documental):** commit **`9c29926`**
+  (`docs(auditoria): etapa 4 de prontidao comercial e roadmap macro`) no
+  repositório `locamed-backend`, com `git diff --cached --check` exit 0 e push
+  confirmado **`5591258..9c29926 main -> main`**. Arquivos versionados:
+  `docs/ROADMAP.md`,
+  `docs/audits/2026-12-13-locamed-commercial-readiness-audit.md` e
+  `docs/progress/2026-12-09-locamed-implementation-status.md` (cópias dos
+  documentos canônicos, que ficam fora do Git). O frontend permanece em
+  `e1dc5cb`, sem alterações; nenhum código-fonte foi incluído.
 - Recomendação: iniciar a **Etapa 5 — Correções e Hardening** pelos lotes 1
   (banco reproduzível), 2 (financeiro) e 3 (autenticação/RBAC), conforme
   seção 18 do relatório de auditoria.
