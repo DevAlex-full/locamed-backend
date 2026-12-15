@@ -20,9 +20,13 @@
 //     Toda relacao usa @relation("NomeDescritivo") em ambos os lados.
 //     Elimina ambiguidade quando um model aparece multiplas vezes como destino.
 //
-// [5] INDICES DE PERFORMANCE
+// [5] INDICES DE PERFORMANCE E UNICIDADE PARCIAL
 //     Indices regulares declarados no schema via @@index com map: para nome no banco.
-//     Indices parciais (WHERE clause) em partial-indexes.sql aplicados pos-migration.
+//     Indices parciais (WHERE clause), nao representaveis no schema, versionados
+//     em migrations/20261215000000_hardening_constraints/migration.sql:
+//     - cobranca ativa por reserva (type = charge, status pending/processing/paid);
+//     - partners.referral_code entre ativos (deleted_at IS NULL);
+//     - clients (company_id, cpf) e chairs (company_id, code) entre ativos.
 //
 // [6] WEBHOOK_EVENTS sem company_id
 //     Webhooks chegam antes do contexto da empresa ser resolvido via payload.
@@ -222,7 +226,8 @@ model User {
 
 // Clientes/pacientes que locam poltronas.
 // Soft delete: historico de reservas preservado mesmo apos exclusao logica.
-// CPF unico por empresa aplicado via partial index (partial-indexes.sql).
+// CPF unico por empresa entre registros ativos: indice parcial
+// uq_clients_company_cpf_active na migration de hardening.
 model Client {
   id           String    @id @default(uuid()) @db.Uuid
   company_id   String    @db.Uuid
@@ -244,6 +249,10 @@ model Client {
   hospital     String?   @db.VarChar(255)
   surgery_date DateTime? @db.Date
   notes        String?   @db.Text
+  // Cliente criado no Asaas para este cadastro. Vincula o paciente ao tenant
+  // que o cadastrou: sem esse vinculo, a busca por CPF/CNPJ no provedor
+  // reaproveitaria o mesmo cliente entre empresas (AUD-FIN-05).
+  asaas_customer_id String? @db.VarChar(64)
   deleted_at   DateTime? @db.Timestamptz(6)
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
   updated_at   DateTime  @updatedAt @db.Timestamptz(6)
@@ -254,12 +263,14 @@ model Client {
   @@index([company_id, cpf], map: "idx_clients_company_cpf")
   @@index([company_id, name], map: "idx_clients_company_name")
   @@index([company_id, phone], map: "idx_clients_company_phone")
+  @@index([asaas_customer_id], map: "idx_clients_asaas_customer")
   @@map("clients")
 }
 
 // Inventario de poltronas.
 // Soft delete: poltrona inativada mantem historico de reservas e manutencoes.
-// Codigo unico por empresa aplicado via partial index (partial-indexes.sql).
+// Codigo unico por empresa entre registros ativos: indice parcial
+// uq_chairs_company_code_active na migration de hardening.
 model Chair {
   id                String      @id @default(uuid()) @db.Uuid
   company_id        String      @db.Uuid
@@ -409,6 +420,8 @@ model DeliveryPhoto {
 // Transacoes financeiras vinculadas a reservas.
 // Sem soft delete: registros financeiros sao imutaveis por compliance.
 // asaas_id nullable unique: permite multiplos NULLs (PostgreSQL UNIQUE comportamento).
+// Uma cobranca ativa por reserva: indice parcial uq_financial_active_charge_reservation
+// na migration de hardening (nao representavel no schema).
 model FinancialTransaction {
   id             String            @id @default(uuid()) @db.Uuid
   company_id     String            @db.Uuid
@@ -419,6 +432,11 @@ model FinancialTransaction {
   payment_method String?           @db.VarChar(50)
   asaas_id       String?           @unique @db.VarChar(255)
   asaas_link     String?           @db.VarChar(1000)
+  // Token da tentativa de emissao: reservado ANTES do HTTP ao Asaas para
+  // impedir cobranca duplicada sob concorrencia (AUD-FIN-01). Uso interno,
+  // nao exposto no DTO. O externalReference enviado ao provedor e o id da
+  // transacao, permitindo recuperar respostas tardias sem duplicar cobranca.
+  charge_attempt_id String?        @db.VarChar(64)
   due_date       DateTime          @db.Date
   paid_at        DateTime?         @db.Timestamptz(6)
   description    String            @db.VarChar(500)
@@ -432,6 +450,7 @@ model FinancialTransaction {
   @@index([company_id, created_at(sort: Desc)], map: "idx_financial_company_date")
   @@index([company_id, status, due_date], map: "idx_financial_company_status")
   @@index([reservation_id], map: "idx_financial_reservation")
+  @@index([charge_attempt_id], map: "idx_financial_charge_attempt")
   @@map("financial_transactions")
 }
 
@@ -461,8 +480,10 @@ model Contract {
 
 // Parceiros medicos e clinicas com programa de comissoes.
 // user_id unico globalmente: um usuario so pode ser parceiro de uma empresa.
-// Soft delete: historico de comissoes preservado mesmo apos desativacao.
-// referral_code: unicidade global aplicada via partial index (partial-indexes.sql).
+// Recadastro apos soft delete REATIVA o registro existente (PartnerService),
+// preservando o vinculo 1:1 e o historico; o indice global nao e afrouxado.
+// referral_code: unicidade global entre ativos via indice parcial
+// uq_partners_referral_code_active na migration de hardening.
 model Partner {
   id              String      @id @default(uuid()) @db.Uuid
   company_id      String      @db.Uuid
@@ -490,11 +511,13 @@ model Partner {
 // Comissoes geradas por indicacoes de parceiros.
 // Sem soft delete: registros financeiros imutaveis.
 // Cancelamento via status = cancelled (nao exclusao fisica).
+// reservation_id unico: uma comissao por reserva (um parceiro por reserva),
+// impedindo duplicidade por requisicoes concorrentes (P2002 -> 409 no servico).
 model Commission {
   id             String           @id @default(uuid()) @db.Uuid
   company_id     String           @db.Uuid
   partner_id     String           @db.Uuid
-  reservation_id String           @db.Uuid
+  reservation_id String           @unique(map: "uq_commissions_reservation") @db.Uuid
   amount         Decimal          @db.Decimal(10, 2)
   percentage     Decimal          @db.Decimal(5, 2)
   status         CommissionStatus @default(pending)
