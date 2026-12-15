@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { Prisma, WebhookEvent } from '@prisma/client'
 import { env } from '@/config/env'
-import { NotFoundError } from '@/shared/errors'
+import { ConflictError, NotFoundError } from '@/shared/errors'
 import { auditService as defaultAuditService } from '@/modules/audit/audit.service'
 import type { FinancialTransactionDto } from '@/modules/financial/financial.schema'
 import { FinancialService } from '../../services/financial.service'
@@ -17,7 +17,13 @@ type AuditLogger = Pick<typeof defaultAuditService, 'log'>
 export type AsaasWebhookProcessResult =
   | { status: 'processed' }
   | { status: 'duplicate' }
-  | { status: 'ignored'; reason: 'unknown_transaction' | 'unsupported_event' }
+  | { status: 'ignored'; reason: 'unknown_transaction' | 'unsupported_event' | 'business_conflict' }
+
+type PaymentEvent = NonNullable<AsaasWebhookPayload['payment']>
+type PaymentHandler = (
+  payment: PaymentEvent,
+  userId: string | null,
+) => Promise<FinancialTransactionDto>
 
 export class AsaasWebhookService {
   constructor(
@@ -52,7 +58,8 @@ export class AsaasWebhookService {
     if (!event) return { status: 'duplicate' }
 
     try {
-      if (payload.event !== 'PAYMENT_RECEIVED' || !payload.payment) {
+      const handler = this.handlerFor(payload.event)
+      if (!handler || !payload.payment) {
         await this.events.markProcessed(event.id)
         return { status: 'ignored', reason: 'unsupported_event' }
       }
@@ -60,15 +67,18 @@ export class AsaasWebhookService {
       let transaction: FinancialTransactionDto
       try {
         // O tenant é derivado exclusivamente da transação localizada pelo Asaas ID.
-        transaction = await this.financialService.confirmPayment(
-          payload.payment.id,
-          String(payload.payment.value),
-          userId,
-        )
+        transaction = await handler(payload.payment, userId)
       } catch (error) {
         if (error instanceof NotFoundError) {
           await this.events.markProcessed(event.id)
           return { status: 'ignored', reason: 'unknown_transaction' }
+        }
+        if (error instanceof ConflictError) {
+          // Conflito de negocio (ex.: reserva cancelada, cobranca paga excluida
+          // no provedor) nao se resolve com reentrega: concluir o evento evita
+          // tempestade de retries. Erros temporarios continuam propagando.
+          await this.events.markProcessed(event.id)
+          return { status: 'ignored', reason: 'business_conflict' }
         }
         throw error
       }
@@ -89,6 +99,24 @@ export class AsaasWebhookService {
         error instanceof Error ? error.message : 'Erro desconhecido no webhook Asaas',
       )
       throw error
+    }
+  }
+
+  private handlerFor(event: string): PaymentHandler | null {
+    switch (event) {
+      case 'PAYMENT_RECEIVED':
+      case 'PAYMENT_CONFIRMED':
+        return (payment, userId) =>
+          this.financialService.confirmPayment(payment.id, String(payment.value), userId)
+      case 'PAYMENT_OVERDUE':
+        return (payment, userId) => this.financialService.markOverdue(payment.id, userId)
+      case 'PAYMENT_REFUNDED':
+        // Confirmacao de um estorno ja ocorrido: o servico nao chama o provedor.
+        return (payment, userId) => this.financialService.confirmRefund(payment.id, userId)
+      case 'PAYMENT_DELETED':
+        return (payment, userId) => this.financialService.confirmChargeDeletion(payment.id, userId)
+      default:
+        return null
     }
   }
 

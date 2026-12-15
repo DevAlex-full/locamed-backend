@@ -17,6 +17,7 @@ const record: FinancialTransaction = {
   payment_method: null,
   asaas_id: 'pay_123',
   asaas_link: null,
+  charge_attempt_id: null,
   due_date: new Date('2026-12-20T00:00:00.000Z'),
   paid_at: null,
   description: 'Cobrança da reserva',
@@ -25,7 +26,15 @@ const record: FinancialTransaction = {
   updated_at: new Date('2026-12-10T12:00:00.000Z'),
 }
 
-function makeClient() {
+interface DelegateDouble {
+  create: ReturnType<typeof vi.fn>
+  findFirst: ReturnType<typeof vi.fn>
+  findMany: ReturnType<typeof vi.fn>
+  count: ReturnType<typeof vi.fn>
+  updateMany: ReturnType<typeof vi.fn>
+}
+
+function makeClient(): { client: PrismaClient; delegate: DelegateDouble } {
   const delegate = {
     create: vi.fn(),
     findFirst: vi.fn(),
@@ -43,7 +52,9 @@ describe('FinancialRepository', () => {
   let repository: FinancialRepository
 
   beforeEach(() => {
-    ;({ client, delegate } = makeClient())
+    const made = makeClient()
+    client = made.client
+    delegate = made.delegate
     repository = new FinancialRepository(client)
   })
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '@/config/env'
-import { NotFoundError } from '@/shared/errors'
+import { ConflictError, NotFoundError } from '@/shared/errors'
 import { AsaasWebhookService } from '@/modules/financial/asaas/services/asaas.webhook.service'
 import type { FinancialService } from '@/modules/financial/services/financial.service'
 import type { FinancialTransactionDto } from '@/modules/financial/financial.schema'
@@ -52,6 +52,9 @@ function makeEvent(overrides: Partial<WebhookEvent> = {}): WebhookEvent {
 
 describe('AsaasWebhookService', () => {
   let confirmPayment: ReturnType<typeof vi.fn>
+  let confirmRefund: ReturnType<typeof vi.fn>
+  let markOverdue: ReturnType<typeof vi.fn>
+  let confirmChargeDeletion: ReturnType<typeof vi.fn>
   let auditLog: ReturnType<typeof vi.fn>
   let events: {
     findByEventId: ReturnType<typeof vi.fn>
@@ -64,6 +67,9 @@ describe('AsaasWebhookService', () => {
 
   beforeEach(() => {
     confirmPayment = vi.fn().mockResolvedValue(transaction)
+    confirmRefund = vi.fn().mockResolvedValue({ ...transaction, status: 'refunded' })
+    markOverdue = vi.fn().mockResolvedValue(transaction)
+    confirmChargeDeletion = vi.fn().mockResolvedValue({ ...transaction, status: 'cancelled' })
     auditLog = vi.fn().mockResolvedValue(undefined)
     events = {
       findByEventId: vi.fn().mockResolvedValue(null),
@@ -73,7 +79,7 @@ describe('AsaasWebhookService', () => {
       markFailed: vi.fn().mockResolvedValue(undefined),
     }
     service = new AsaasWebhookService(
-      { confirmPayment } as unknown as FinancialService,
+      { confirmPayment, confirmRefund, markOverdue, confirmChargeDeletion } as unknown as FinancialService,
       { log: auditLog },
       events,
     )
@@ -175,6 +181,61 @@ describe('AsaasWebhookService', () => {
     expect(confirmPayment).not.toHaveBeenCalled()
     expect(auditLog).not.toHaveBeenCalled()
     expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+  })
+
+  it('também confirma pagamento em PAYMENT_CONFIRMED', async () => {
+    const result = await service.process({ ...payload, event: 'PAYMENT_CONFIRMED' }, null)
+
+    expect(result.status).toBe('processed')
+    expect(confirmPayment).toHaveBeenCalledWith('pay_123', '250', null)
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+  })
+
+  it('marca vencimento em PAYMENT_OVERDUE sem confirmar pagamento', async () => {
+    const result = await service.process({ ...payload, event: 'PAYMENT_OVERDUE' }, null)
+
+    expect(result.status).toBe('processed')
+    expect(markOverdue).toHaveBeenCalledWith('pay_123', null)
+    expect(confirmPayment).not.toHaveBeenCalled()
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+  })
+
+  it('confirma estorno em PAYMENT_REFUNDED', async () => {
+    const result = await service.process({ ...payload, event: 'PAYMENT_REFUNDED' }, null)
+
+    expect(result.status).toBe('processed')
+    expect(confirmRefund).toHaveBeenCalledWith('pay_123', null)
+    expect(confirmPayment).not.toHaveBeenCalled()
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+  })
+
+  it('cancela cobrança excluída em PAYMENT_DELETED', async () => {
+    const result = await service.process({ ...payload, event: 'PAYMENT_DELETED' }, null)
+
+    expect(result.status).toBe('processed')
+    expect(confirmChargeDeletion).toHaveBeenCalledWith('pay_123', null)
+    expect(confirmPayment).not.toHaveBeenCalled()
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+  })
+
+  it('conclui conflito de negócio sem gerar tempestade de reentregas', async () => {
+    confirmPayment.mockRejectedValue(new ConflictError('Reserva cancelada'))
+
+    const result = await service.process(payload, null)
+
+    expect(result).toMatchObject({ status: 'ignored', reason: 'business_conflict' })
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+    expect(events.markFailed).not.toHaveBeenCalled()
+  })
+
+  it('ignora cobrança desconhecida também nos demais eventos', async () => {
+    markOverdue.mockRejectedValue(new NotFoundError('Transação financeira'))
+
+    const result = await service.process({ ...payload, event: 'PAYMENT_OVERDUE' }, null)
+
+    expect(result).toMatchObject({ status: 'ignored', reason: 'unknown_transaction' })
+    expect(events.markProcessed).toHaveBeenCalledWith('webhook-event-1')
+    expect(events.markFailed).not.toHaveBeenCalled()
   })
 
   it('recusa qualquer token quando a integração não está configurada', () => {

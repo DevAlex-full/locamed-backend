@@ -8,6 +8,7 @@ const RESERVATION_ID = 'c64b2ea1-4b61-4e8b-a2cb-88ce50cc20a1'
 
 const mocks = vi.hoisted(() => ({
   reservationFindFirst: vi.fn(),
+  reservationUpdateMany: vi.fn(),
   create: vi.fn(),
   findFirst: vi.fn(),
   findMany: vi.fn(),
@@ -16,9 +17,12 @@ const mocks = vi.hoisted(() => ({
   auditLog: vi.fn(),
 }))
 
-vi.mock('@/config/database', () => ({
-  prisma: {
-    reservation: { findFirst: mocks.reservationFindFirst },
+vi.mock('@/config/database', () => {
+  const prisma = {
+    reservation: {
+      findFirst: mocks.reservationFindFirst,
+      updateMany: mocks.reservationUpdateMany,
+    },
     financialTransaction: {
       create: mocks.create,
       findFirst: mocks.findFirst,
@@ -26,8 +30,10 @@ vi.mock('@/config/database', () => ({
       count: mocks.count,
       updateMany: mocks.updateMany,
     },
-  },
-}))
+    $transaction: (callback: (tx: unknown) => unknown) => Promise.resolve(callback(prisma)),
+  }
+  return { prisma }
+})
 
 vi.mock('@/modules/audit/audit.service', () => ({
   auditService: { log: mocks.auditLog },
@@ -35,16 +41,18 @@ vi.mock('@/modules/audit/audit.service', () => ({
 }))
 
 vi.mock('@/shared/middleware/authenticate', () => ({
-  authenticate: async (
+  authenticate: (
     request: { headers: { authorization?: string }; user?: unknown },
     reply: { status: (code: number) => { send: (body: unknown) => unknown } },
   ) => {
     if (!request.headers.authorization) {
-      return reply.status(401).send({
-        success: false,
-        error: 'UNAUTHORIZED',
-        message: 'Token não fornecido',
-      })
+      return Promise.resolve(
+        reply.status(401).send({
+          success: false,
+          error: 'UNAUTHORIZED',
+          message: 'Token não fornecido',
+        }),
+      )
     }
     request.user = {
       id: 'user-1',
@@ -52,6 +60,7 @@ vi.mock('@/shared/middleware/authenticate', () => ({
       role: 'admin',
       email: 'test@example.com',
     }
+    return Promise.resolve()
   },
 }))
 
@@ -69,6 +78,7 @@ function makeRecord(overrides: Partial<FinancialTransaction> = {}): FinancialTra
     payment_method: null,
     asaas_id: null,
     asaas_link: null,
+    charge_attempt_id: null,
     due_date: new Date('2026-12-20T00:00:00.000Z'),
     paid_at: null,
     description: 'Cobrança da reserva',
@@ -103,7 +113,12 @@ describe('financial routes', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.reservationFindFirst.mockResolvedValue({ id: RESERVATION_ID })
+    mocks.reservationFindFirst.mockResolvedValue({
+      id: RESERVATION_ID,
+      status: 'pending',
+      payment_status: 'pending',
+    })
+    mocks.reservationUpdateMany.mockResolvedValue({ count: 1 })
   })
 
   it('responde 401 com envelope padrão quando não há token', async () => {
@@ -150,7 +165,7 @@ describe('financial routes', () => {
     })
 
     expect(response.statusCode).toBe(201)
-    const body = response.json() as { success: boolean; data: { amount: unknown } }
+    const body = response.json<{ success: boolean; data: { amount: unknown } }>()
     expect(body.success).toBe(true)
     expect(body.data.amount).toBe('250.00')
 
@@ -172,10 +187,10 @@ describe('financial routes', () => {
     })
 
     expect(response.statusCode).toBe(200)
-    const body = response.json() as {
+    const body = response.json<{
       data: Array<{ amount: unknown }>
       meta: { total: number; page: number; limit: number; totalPages: number }
-    }
+    }>()
     expect(body.meta).toEqual({ total: 1, page: 1, limit: 20, totalPages: 1 })
     expect(body.data[0]?.amount).toBe('250.00')
 
@@ -199,7 +214,7 @@ describe('financial routes', () => {
     })
 
     expect(response.statusCode).toBe(200)
-    const body = response.json() as { data: { status: string; paid_at: string | null } }
+    const body = response.json<{ data: { status: string; paid_at: string | null } }>()
     expect(body.data.status).toBe('paid')
     expect(body.data.paid_at).not.toBeNull()
 
@@ -210,6 +225,11 @@ describe('financial routes', () => {
     expect(updateArgs.where.company_id).toBe(COMPANY_ID)
     expect(updateArgs.where.status).toBe('pending')
     expect(updateArgs.data.paid_at).toBeInstanceOf(Date)
+    // A marcacao manual tambem reconcilia a reserva (AUD-FIN-02).
+    expect(mocks.reservationUpdateMany).toHaveBeenCalledWith({
+      where: { id: RESERVATION_ID, company_id: COMPANY_ID, status: 'pending' },
+      data: { payment_status: 'paid', status: 'confirmed' },
+    })
   })
 
   it('rejeita status fora do enum com 422', async () => {

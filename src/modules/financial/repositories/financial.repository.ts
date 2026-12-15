@@ -44,6 +44,18 @@ export interface IFinancialRepository {
     take: number,
     tx?: Prisma.TransactionClient,
   ): Promise<{ data: FinancialTransaction[]; total: number }>
+  listChargesByStatus(
+    reservationId: string,
+    companyId: string,
+    statuses: TransactionStatus[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction[]>
+  updateMetadata(
+    id: string,
+    companyId: string,
+    metadata: Prisma.InputJsonValue,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void>
 }
 
 export class FinancialRepository implements IFinancialRepository {
@@ -140,5 +152,34 @@ export class FinancialRepository implements IFinancialRepository {
     ])
 
     return { data, total }
+  }
+
+  async listChargesByStatus(
+    reservationId: string,
+    companyId: string,
+    statuses: TransactionStatus[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<FinancialTransaction[]> {
+    return this.client(tx).financialTransaction.findMany({
+      where: {
+        company_id: companyId,
+        reservation_id: reservationId,
+        type: 'charge',
+        status: { in: statuses },
+      },
+      orderBy: { created_at: 'asc' },
+    })
+  }
+
+  async updateMetadata(
+    id: string,
+    companyId: string,
+    metadata: Prisma.InputJsonValue,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    await this.client(tx).financialTransaction.updateMany({
+      where: { id, company_id: companyId },
+      data: { metadata },
+    })
   }
 }

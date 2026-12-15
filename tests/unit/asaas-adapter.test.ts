@@ -191,8 +191,10 @@ describe('AsaasService', () => {
       createCustomer: vi.fn(),
       createPayment: vi.fn(),
       findCustomerByCpfCnpj: vi.fn(),
+      findPaymentByExternalReference: vi.fn(),
       getPaymentStatus: vi.fn(),
       refundPayment: vi.fn(),
+      deletePayment: vi.fn(),
       ...overrides,
     }
   }
@@ -205,7 +207,7 @@ describe('AsaasService', () => {
     await expect(
       service.initiatePayment('cus_123', 250, dueDate, 'Locação'),
     ).resolves.toEqual({ id: 'pay_123' })
-    expect(createPayment).toHaveBeenCalledWith('cus_123', 250, dueDate, 'Locação')
+    expect(createPayment).toHaveBeenCalledWith('cus_123', 250, dueDate, 'Locação', undefined)
   })
 
   it('devolve o status consultado sem alterar o contrato', async () => {
@@ -219,34 +221,21 @@ describe('AsaasService', () => {
     })
   })
 
-  it('reutiliza o cliente Asaas ja existente para o mesmo CPF/CNPJ', async () => {
-    const createCustomer = vi.fn()
-    const findCustomerByCpfCnpj = vi.fn().mockResolvedValue({ id: 'cus_existente' })
-    const service = new AsaasService(makeAdapter({ createCustomer, findCustomerByCpfCnpj }))
-    const customer = {
-      name: 'Cliente Teste',
-      cpfCnpj: '00000000000',
-      email: 'cliente@example.com',
-      phone: '11999999999',
-    }
-
-    await expect(service.ensureCustomer(customer)).resolves.toEqual({ id: 'cus_existente' })
-    expect(findCustomerByCpfCnpj).toHaveBeenCalledWith('00000000000')
-    expect(createCustomer).not.toHaveBeenCalled()
-  })
-
-  it('cria o cliente Asaas quando o CPF/CNPJ ainda nao existe', async () => {
+  it('cria o cliente Asaas com a referencia do cadastro local, sem reaproveitar outro tenant', async () => {
     const createCustomer = vi.fn().mockResolvedValue({ id: 'cus_novo' })
-    const findCustomerByCpfCnpj = vi.fn().mockResolvedValue(null)
+    const findCustomerByCpfCnpj = vi.fn()
     const service = new AsaasService(makeAdapter({ createCustomer, findCustomerByCpfCnpj }))
     const customer = {
       name: 'Cliente Teste',
       cpfCnpj: '00000000000',
       email: 'cliente@example.com',
       phone: '11999999999',
+      externalReference: 'f19c1f6e-4b7c-4f6f-9f7b-1f0b3a2b8f11',
     }
 
-    await expect(service.ensureCustomer(customer)).resolves.toEqual({ id: 'cus_novo' })
+    await expect(service.createCustomer(customer)).resolves.toEqual({ id: 'cus_novo' })
     expect(createCustomer).toHaveBeenCalledWith(customer)
+    // AUD-FIN-05: a busca global por CPF/CNPJ nao faz mais parte do fluxo.
+    expect(findCustomerByCpfCnpj).not.toHaveBeenCalled()
   })
 })

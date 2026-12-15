@@ -24,6 +24,119 @@ finalização (sem documento de plano separado); ver seção "Fase frontend" aba
 
 ## Progresso
 
+### Etapa 5 — Correções e Hardening (iniciada em 2026-12-15) — EM ANDAMENTO
+
+#### Lote 1 — Banco reproduzível e constraints
+
+- `prisma/migrations/20261003000000_init/migration.sql` reescrita: o baseline
+  agora materializa o schema real (**15 tabelas, 14 enums**, UUID, snake_case).
+  A versão anterior criava um modelo legado em PascalCase incompatível com o
+  Prisma Client (`AUD-DB-01`, P0).
+- Novas migrations versionadas, todas **aditivas** (nenhum DROP/DELETE/DML):
+  - `20261215000000_hardening_constraints`: índice parcial
+    `uq_financial_active_charge_reservation` (uma cobrança `charge` em
+    `pending`/`processing`/`paid` por reserva — `AUD-FIN-06`),
+    `uq_commissions_reservation` (`AUD-BE-06`),
+    `uq_partners_referral_code_active` (`AUD-BE-11`),
+    `uq_clients_company_cpf_active` e `uq_chairs_company_code_active`.
+  - `20261215000001_financial_charge_lifecycle`:
+    `financial_transactions.charge_attempt_id` + índice (`AUD-FIN-01`).
+  - `20261215000002_asaas_customer_scope`: `clients.asaas_customer_id` +
+    índice (`AUD-FIN-05`).
+- `prisma/schema.prisma` sincronizado com as migrations (inclusive
+  `Commission.reservation_id @unique(map: "uq_commissions_reservation")`;
+  `Partner.user_id` permanece globalmente único). Comentários que remetiam a um
+  `partial-indexes.sql` inexistente foram removidos.
+- `prisma/migrations/README.md`: histórico, fluxo de banco novo, procedimento
+  para banco existente com preflight de duplicidades e regras permanentes.
+- Script `db:reset` removido do `package.json` (`AUD-OPS-01`). Nenhum reset,
+  nenhuma migration executada contra banco existente ou produção.
+- `tests/unit/database-migrations.test.ts`: 44 verificações estáticas — tabelas,
+  enums, constraints versionadas, cobertura de **toda coluna escalar** e de
+  **todo índice nomeado** do schema pelas migrations, e ausência de script
+  destrutivo.
+- Conferência adicional com `npx prisma migrate diff --from-empty
+  --to-schema-datamodel prisma/schema.prisma --script` (exit 0): o DDL gerado
+  pelo schema tem as mesmas 15 tabelas e 14 enums que o baseline; objetos e
+  colunas conferidos por script, sem divergência. `uq_commissions_reservation`
+  passou a ser `CREATE UNIQUE INDEX` (e não constraint nomeada) para coincidir
+  com o DDL do Prisma.
+
+**Pendente (bloqueio de ambiente):** aplicação real das migrations em
+PostgreSQL descartável. O host tem apenas o cliente Docker
+(`Docker version 29.7.2`), **sem daemon** (`npipe //./pipe/dockerDesktopLinuxEngine
+inexistente`, sem `Docker Desktop.exe`) e **sem `psql`**. Nenhum banco foi criado,
+resetado ou alterado; a validação estática acima **não** substitui a execução
+real, que segue pendente até haver PostgreSQL disponível.
+
+#### Lote 2 — Financeiro e ciclo de vida da cobrança
+
+- `AUD-FIN-01` — emissão **reservada no banco antes de qualquer HTTP** ao Asaas
+  (`charge_attempt_id`), rejeição de estados finais, recuperação de resposta
+  tardia por `externalReference = transaction.id` e persistência atômica de
+  `asaas_id` + `reservation.asaas_charge_id` com compare-and-set. Cobrança órfã
+  fica sinalizada (`requires_reconciliation`, `orphan_asaas_payment_id`).
+- `AUD-FIN-02` — reconciliação da reserva também no caminho manual
+  (`PATCH /financial/:id/status`), em transação com compare-and-set; reserva
+  cancelada → `ConflictError` (409).
+- `AUD-FIN-03` — estorno manual executa `refundPayment` no provedor **antes** do
+  CAS local; falha do provedor não altera o banco; estorno já aplicado é
+  idempotente; cobrança manual sem `asaas_id` não chama o provedor.
+- `AUD-FIN-04` — webhook roteia `PAYMENT_RECEIVED`/`PAYMENT_CONFIRMED`,
+  `PAYMENT_OVERDUE` (não torna a transação terminal; marca a reserva `overdue`),
+  `PAYMENT_REFUNDED` (`confirmRefund`, **sem** novo estorno no provedor) e
+  `PAYMENT_DELETED` (recusa cancelar cobrança paga). Conflito de negócio passa a
+  ser concluído como `business_conflict`, sem tempestade de reentregas; evento
+  não suportado → `unsupported_event`; transação desconhecida →
+  `unknown_transaction`.
+- `AUD-FIN-05` — `ensureCustomer` (reuso global por CPF/CNPJ) **removido**. O
+  cliente Asaas fica vinculado ao cadastro local via
+  `clients.asaas_customer_id`, com `externalReference = client.id` e
+  compare-and-set; ao perder a corrida, adota o vínculo gravado pela outra
+  requisição em vez de criar terceiro cadastro.
+- Cancelamento **manual** de cobrança já emitida (`status: 'cancelled'` com
+  `asaas_id`) passa a chamar `cancelPayment` no provedor **antes** do CAS local
+  (lacuna encontrada nesta revisão: o sistema cancelava só no banco e o cliente
+  continuava sendo cobrado). Falha do provedor não altera o banco; cobrança
+  manual sem `asaas_id` não chama o provedor. Testes RED→GREEN em
+  `financial-lifecycle.test.ts`.
+- `AUD-BE-04` — cancelamento e remoção de reserva cancelam as cobranças abertas
+  no provedor e localmente, **depois do commit**; falha do provedor é registrada
+  para reconciliação sem desfazer o cancelamento da reserva.
+- Novos testes: `financial-lifecycle.test.ts` (19),
+  `asaas-charge-lifecycle.test.ts`, `reservations-cancel.test.ts`,
+  `database-migrations.test.ts`; ampliados `asaas-charge.test.ts`,
+  `asaas-webhook.test.ts`, `asaas-adapter.test.ts`, `financial.service.test.ts`,
+  `financial-routes.test.ts`, `financial-payment.test.ts`.
+- `charge_attempt_id` é interno e **não** entra no DTO público.
+- Nenhuma chamada real ao Asaas: gateway, adapter e banco são dublês em todos os
+  testes. Nenhuma credencial foi solicitada e nenhum `.env` foi alterado.
+
+#### Gates reais (backend, 2026-12-15, após os lotes 1 e 2)
+
+| Comando | Resultado |
+|---|---|
+| `npm test` | **PASS — 345/345 testes, 39 arquivos** |
+| `npx tsc --noEmit` (`npm run typecheck`) | **PASS**, `TYPECHECK_EXIT=0` |
+| `node node_modules/eslint/bin/eslint.js src --ext .ts` | **PASS**, `ESLINT_SRC_EXIT=0` |
+| `node node_modules/eslint/bin/eslint.js tests --ext .ts` | **FAIL — 33 problemas (30 erros, 3 avisos)**, apenas em testes legados não financeiros (`availability`, `chair-blocks`, `commission`, `deliveries`, `partner`, `routes-auth`); eram 74 na Etapa 4. Todos os testes financeiros tocados neste lote estão limpos. Restante = `AUD-BE-14` (lotes 6/7/9) |
+| `npm run build` | **PASS**, `BUILD_EXIT=0` |
+| `npx prisma validate` | **PASS** — "The schema at prisma\schema.prisma is valid" |
+| `npx prisma migrate diff --from-empty --to-schema-datamodel` | **PASS**, exit 0 (15 tabelas, 14 enums) |
+| `git diff --check` | **PASS**, exit 0 |
+| PostgreSQL descartável (`migrate deploy` real) | **BLOQUEADO** — sem daemon Docker nem `psql` no host |
+
+#### Pendências da Etapa 5 após os lotes 1 e 2
+
+- Lotes 3 a 9 (autenticação/RBAC, entregas e contratos, reservas/poltronas,
+  parceiros/comissões, cadastro de clientes e demais P2, operações/qualidade e
+  melhorias P3 selecionadas).
+- Validação real das migrations em PostgreSQL descartável (bloqueio de ambiente
+  acima) e `prisma migrate status`, que exigem banco acessível.
+- Conta Asaas continua **não configurada**; integração preparada para
+  configuração posterior pelo proprietário.
+- **Não há declaração de prontidão comercial.**
+
 ### Etapa 4 — Auditoria Geral de Prontidão Comercial (2026-12-13 a 2026-12-15) — CONCLUÍDA
 
 **Natureza:** auditoria **somente leitura**. Nenhum código-fonte foi alterado,

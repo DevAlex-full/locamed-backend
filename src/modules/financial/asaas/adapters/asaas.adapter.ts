@@ -23,6 +23,10 @@ const customerListResponseSchema = z.object({
   data: z.array(z.object({ id: z.string().min(1) })),
 })
 
+const paymentListResponseSchema = z.object({
+  data: z.array(paymentResponseSchema),
+})
+
 const paymentStatusResponseSchema = z.object({
   status: z.nativeEnum(AsaasPaymentStatus),
 })
@@ -70,6 +74,7 @@ export class AsaasAdapter implements IAsaasAdapter {
     amount: number,
     dueDate: Date,
     description: string,
+    externalReference?: string,
   ): Promise<AsaasPaymentResponse> {
     const payment = await this.request('/payments', paymentResponseSchema, {
       method: 'POST',
@@ -80,8 +85,29 @@ export class AsaasAdapter implements IAsaasAdapter {
         value: amount,
         dueDate: dueDate.toISOString().slice(0, 10),
         description,
+        // Referencia estavel: permite recuperar a cobranca apos timeout e
+        // impede duplicidade quando a resposta se perde.
+        ...(externalReference ? { externalReference } : {}),
       }),
     })
+
+    return {
+      id: payment.id,
+      paymentUrl: payment.paymentUrl ?? payment.invoiceUrl ?? undefined,
+      invoiceUrl: payment.invoiceUrl ?? undefined,
+    }
+  }
+
+  async findPaymentByExternalReference(
+    externalReference: string,
+  ): Promise<AsaasPaymentResponse | null> {
+    const result = await this.request(
+      `/payments?externalReference=${encodeURIComponent(externalReference)}`,
+      paymentListResponseSchema,
+      { method: 'GET' },
+    )
+    const payment = result.data[0]
+    if (!payment) return null
 
     return {
       id: payment.id,
@@ -106,11 +132,16 @@ export class AsaasAdapter implements IAsaasAdapter {
     )
   }
 
-  private async request<T>(
+  // Cancela (exclui) a cobranca no provedor. Resposta sem corpo: o contrato
+  // do Asaas devolve 200 com corpo vazio na exclusao.
+  async deletePayment(paymentId: string): Promise<void> {
+    await this.requestVoid(`/payments/${encodeURIComponent(paymentId)}`, { method: 'DELETE' })
+  }
+
+  private async performRequest(
     path: string,
-    schema: z.ZodType<T>,
-    init: { method: 'GET' | 'POST'; body?: string },
-  ): Promise<T> {
+    init: { method: 'GET' | 'POST' | 'DELETE'; body?: string },
+  ): Promise<Response> {
     // Sem credencial a operacao nao e simulada: o servico informa que a
     // integracao precisa ser configurada.
     if (!this.apiKey) {
@@ -121,9 +152,8 @@ export class AsaasAdapter implements IAsaasAdapter {
       )
     }
 
-    let response: Response
     try {
-      response = await this.http(`${this.baseUrl}${path}`, {
+      return await this.http(`${this.baseUrl}${path}`, {
         method: init.method,
         body: init.body,
         headers: {
@@ -142,7 +172,9 @@ export class AsaasAdapter implements IAsaasAdapter {
       )
       throw new AppError('Nao foi possivel comunicar com o Asaas.', 502, 'ASAAS_UNAVAILABLE')
     }
+  }
 
+  private async assertOk(path: string, response: Response): Promise<unknown> {
     const payload: unknown = await response.json().catch(() => null)
 
     if (!response.ok) {
@@ -158,6 +190,17 @@ export class AsaasAdapter implements IAsaasAdapter {
       )
     }
 
+    return payload
+  }
+
+  private async request<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    init: { method: 'GET' | 'POST' | 'DELETE'; body?: string },
+  ): Promise<T> {
+    const response = await this.performRequest(path, init)
+    const payload = await this.assertOk(path, response)
+
     const parsed = schema.safeParse(payload)
     if (!parsed.success) {
       logger.error(
@@ -168,5 +211,13 @@ export class AsaasAdapter implements IAsaasAdapter {
     }
 
     return parsed.data
+  }
+
+  private async requestVoid(
+    path: string,
+    init: { method: 'GET' | 'POST' | 'DELETE'; body?: string },
+  ): Promise<void> {
+    const response = await this.performRequest(path, init)
+    await this.assertOk(path, response)
   }
 }

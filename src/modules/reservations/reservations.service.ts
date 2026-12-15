@@ -247,6 +247,11 @@ const reservation = await prisma.$transaction(async (tx) => {
           data:  { status: 'available' },
         }),
       ])
+
+      // Depois do commit: cancela as cobrancas abertas no provedor e no banco.
+      // Falhas do Asaas ficam sinalizadas para reconciliacao dentro do servico
+      // financeiro, sem desfazer o cancelamento ja confirmado (AUD-FIN-05).
+      await financialService.cancelChargesForReservation(actor.id, companyId, id)
     } else if (body.status === ReservationStatus.active) {
       // Quando a reserva torna-se ativa, a poltrona esta alugada
       await prisma.$transaction([
@@ -317,6 +322,10 @@ const reservation = await prisma.$transaction(async (tx) => {
         data:  { status: 'available' },
       }),
     ])
+
+    // A remocao tambem cancela a reserva: nenhuma cobranca aberta pode ficar
+    // ativa no provedor depois disso (AUD-FIN-05).
+    await financialService.cancelChargesForReservation(actor.id, companyId, id)
 
     await auditService.log({
       companyId,

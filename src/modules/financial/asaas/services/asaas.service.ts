@@ -11,14 +11,15 @@ import type {
 export class AsaasService {
   constructor(private readonly adapter: IAsaasAdapter = new AsaasAdapter()) {}
 
-  // Evita duplicar clientes no provedor: o CPF/CNPJ e a chave natural.
-  async ensureCustomer(customer: AsaasCustomer): Promise<{ id: string }> {
+  // Cria o cliente no provedor. A idempotencia por CPF/CNPJ foi REMOVIDA de
+  // proposito: reutilizar o cadastro por documento misturava pacientes de
+  // empresas diferentes (AUD-FIN-05). O vinculo com o cadastro local (por
+  // tenant) e feito em clients.asaas_customer_id.
+  async createCustomer(customer: AsaasCustomer): Promise<{ id: string }> {
     try {
-      const existing = await this.adapter.findCustomerByCpfCnpj(customer.cpfCnpj)
-      if (existing) return existing
       return await this.adapter.createCustomer(customer)
     } catch (error) {
-      this.handleError(error, 'ensureCustomer')
+      this.handleError(error, 'createCustomer')
     }
   }
 
@@ -27,11 +28,38 @@ export class AsaasService {
     amount: number,
     dueDate: Date,
     description: string,
+    externalReference?: string,
   ): Promise<AsaasPaymentResponse> {
     try {
-      return await this.adapter.createPayment(customerId, amount, dueDate, description)
+      return await this.adapter.createPayment(customerId, amount, dueDate, description, externalReference)
     } catch (error) {
       this.handleError(error, 'initiatePayment')
+    }
+  }
+
+  async findPaymentByExternalReference(
+    externalReference: string,
+  ): Promise<AsaasPaymentResponse | null> {
+    try {
+      return await this.adapter.findPaymentByExternalReference(externalReference)
+    } catch (error) {
+      this.handleError(error, 'findPaymentByExternalReference')
+    }
+  }
+
+  async cancelPayment(paymentId: string): Promise<void> {
+    try {
+      await this.adapter.deletePayment(paymentId)
+    } catch (error) {
+      this.handleError(error, 'cancelPayment')
+    }
+  }
+
+  async refundPayment(paymentId: string, value: number): Promise<{ id: string }> {
+    try {
+      return await this.adapter.refundPayment(paymentId, value)
+    } catch (error) {
+      this.handleError(error, 'refundPayment')
     }
   }
 
