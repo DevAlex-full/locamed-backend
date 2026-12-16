@@ -45,8 +45,17 @@ const body = {
 }
 
 describe('DeliveryRepository', () => {
-  function makeDb() {
-    const delegate = {
+  interface DeliveryDelegate {
+    delivery: {
+      findFirst: ReturnType<typeof vi.fn>
+      findMany: ReturnType<typeof vi.fn>
+      create: ReturnType<typeof vi.fn>
+      update: ReturnType<typeof vi.fn>
+    }
+  }
+
+  function makeDb(): { db: never; delegate: DeliveryDelegate } {
+    const delegate: DeliveryDelegate = {
       delivery: {
         findFirst: vi.fn(),
         findMany: vi.fn(),

@@ -123,10 +123,12 @@ describe('CommissionService', () => {
       reservationId: RESERVATION_ID,
     })
 
-    const [companyId, data] = repository.create.mock.calls[0]
-    expect(companyId).toBe(COMPANY_ID)
-    expect(data.amount).toBeInstanceOf(Prisma.Decimal)
-    expect(data.amount.toFixed(2)).toBe('25.00')
+    const call = repository.create.mock.calls[0] as [string, Prisma.CommissionUncheckedCreateInput]
+    const amount = call[1].amount as Prisma.Decimal
+
+    expect(call[0]).toBe(COMPANY_ID)
+    expect(amount).toBeInstanceOf(Prisma.Decimal)
+    expect(amount.toFixed(2)).toBe('25.00')
   })
 
   it('rejeita parceiro de outra empresa', async () => {

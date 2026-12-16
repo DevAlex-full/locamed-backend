@@ -44,7 +44,7 @@ vi.mock('@/modules/chairs/chair-status.sync', () => ({
 
 import { chairBlockService } from '@/modules/chair_blocks/chair_blocks.service'
 import { ChairBlockRepository } from '@/modules/chair_blocks/chair_blocks.repository'
-import type { PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 
 const body = {
   chairId: CHAIR_ID,
@@ -111,10 +111,9 @@ describe('chairBlockService', () => {
       ConflictError,
     )
 
-    expect(mocks.reservationCount).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ company_id: COMPANY_ID, chair_id: CHAIR_ID }),
-      }),
+    const countArgs = mocks.reservationCount.mock.calls[0][0] as Prisma.ReservationCountArgs
+    expect(countArgs.where).toEqual(
+      expect.objectContaining({ company_id: COMPANY_ID, chair_id: CHAIR_ID }),
     )
     expect(mocks.chairBlockCreate).not.toHaveBeenCalled()
   })
@@ -122,13 +121,14 @@ describe('chairBlockService', () => {
   it('cria o bloqueio com o tenant e recalcula o status da poltrona', async () => {
     await chairBlockService.create(COMPANY_ID, 'user-1', body)
 
-    expect(mocks.chairBlockCreate).toHaveBeenCalledWith(
+    const createArgs = mocks.chairBlockCreate.mock.calls[0][0] as {
+      data: Prisma.ChairBlockUncheckedCreateInput
+    }
+    expect(createArgs.data).toEqual(
       expect.objectContaining({
-        data: expect.objectContaining({
-          company_id: COMPANY_ID,
-          chair_id: CHAIR_ID,
-          blocked_by: 'user-1',
-        }),
+        company_id: COMPANY_ID,
+        chair_id: CHAIR_ID,
+        blocked_by: 'user-1',
       }),
     )
     expect(mocks.syncChairStatus).toHaveBeenCalledWith(COMPANY_ID, CHAIR_ID)

@@ -7,16 +7,11 @@
 // =============================================================================
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Prisma } from '@prisma/client'
 import { NotFoundError } from '@/shared/errors'
 
 const COMPANY_ID = 'aa5c5ea1-b3c1-4a0d-a0af-c9b2d4306710'
 const CHAIR_ID = '22222222-2222-4222-8222-222222222222'
-
-const mocks = vi.hoisted(() => ({
-  findChair: vi.fn(),
-  findReservations: vi.fn(),
-  findBlocks: vi.fn(),
-}))
 
 vi.mock('@/config/database', () => ({
   prisma: {},
@@ -47,8 +42,14 @@ describe('AvailabilityQuerySchema', () => {
 })
 
 describe('AvailabilityRepository', () => {
-  function makeDb() {
-    const delegate = {
+  interface AvailabilityDelegate {
+    chair: { findFirst: ReturnType<typeof vi.fn> }
+    reservation: { findMany: ReturnType<typeof vi.fn> }
+    chairBlock: { findMany: ReturnType<typeof vi.fn> }
+  }
+
+  function makeDb(): { db: never; delegate: AvailabilityDelegate } {
+    const delegate: AvailabilityDelegate = {
       chair: { findFirst: vi.fn() },
       reservation: { findMany: vi.fn() },
       chairBlock: { findMany: vi.fn() },
@@ -67,9 +68,12 @@ describe('AvailabilityRepository', () => {
     await repository.findReservations(COMPANY_ID, CHAIR_ID, start, end)
     await repository.findBlocks(COMPANY_ID, CHAIR_ID, start, end)
 
-    expect(delegate.reservation.findMany.mock.calls[0][0].where.company_id).toBe(COMPANY_ID)
-    expect(delegate.chairBlock.findMany.mock.calls[0][0].where.company_id).toBe(COMPANY_ID)
-    expect(delegate.chairBlock.findMany.mock.calls[0][0].where.resolved_at).toBeNull()
+    const reservationArgs = delegate.reservation.findMany.mock.calls[0][0] as Prisma.ReservationFindManyArgs
+    const blockArgs = delegate.chairBlock.findMany.mock.calls[0][0] as Prisma.ChairBlockFindManyArgs
+
+    expect(reservationArgs.where?.company_id).toBe(COMPANY_ID)
+    expect(blockArgs.where?.company_id).toBe(COMPANY_ID)
+    expect(blockArgs.where?.resolved_at).toBeNull()
   })
 })
 

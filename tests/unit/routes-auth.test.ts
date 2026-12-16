@@ -54,11 +54,11 @@ describe('registro de rotas e autenticacao', () => {
 
       expect(response.statusCode).toBe(401)
 
-      const body = response.json() as {
+      const body = response.json<{
         success?: boolean
         error?: string
         message?: string
-      }
+      }>()
 
       expect(body.success).toBe(false)
       expect(typeof body.error).toBe('string')
@@ -71,7 +71,7 @@ describe('registro de rotas e autenticacao', () => {
 
     expect(response.statusCode).toBe(404)
 
-    const body = response.json() as { success?: boolean; error?: string }
+    const body = response.json<{ success?: boolean; error?: string }>()
     expect(body.success).toBe(false)
     expect(body.error).toBe('ROUTE_NOT_FOUND')
   })
