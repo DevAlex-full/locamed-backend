@@ -18,7 +18,11 @@ function readRepoFile(relativePath: string): string {
   return readFileSync(fileURLToPath(new URL(`../../${relativePath}`, import.meta.url)), 'utf8')
 }
 
-const baseline = readRepoFile('prisma/migrations/20261003000000_init/migration.sql')
+// A init legada NAO pode ser reescrita: qualquer ambiente que a tenha aplicado
+// guarda o checksum original em _prisma_migrations. O schema real e criado pela
+// migration adicional de baseline (AUD-DB-01).
+const legacyInit = readRepoFile('prisma/migrations/20261003000000_init/migration.sql')
+const baseline = readRepoFile('prisma/migrations/20261214000000_schema_baseline/migration.sql')
 const hardening = readRepoFile('prisma/migrations/20261215000000_hardening_constraints/migration.sql')
 const chargeLifecycle = readRepoFile(
   'prisma/migrations/20261215000001_financial_charge_lifecycle/migration.sql',
@@ -71,13 +75,53 @@ const ENUMS: Record<string, string[]> = {
   NotificationStatus: ['pending', 'sent', 'failed', 'cancelled'],
 }
 
-describe('migration inicial reproduz o schema atual', () => {
+describe('historico de migrations preservado (AUD-DB-01)', () => {
+  it('mantem a init legada intacta para nao invalidar o checksum de quem ja a aplicou', () => {
+    expect(legacyInit).toContain('CREATE TABLE "Company"')
+    expect(legacyInit).toContain('CREATE TABLE "FinancialTransaction"')
+    expect(legacyInit).toContain('CREATE UNIQUE INDEX "uq_company_slug"')
+    expect(legacyInit).not.toContain('CREATE TABLE "companies"')
+    expect(legacyInit).not.toContain('CREATE TYPE')
+  })
+
+  it('cria o schema real em migration adicional, sem reescrever a init', () => {
+    expect(baseline).toContain('CREATE TABLE IF NOT EXISTS "companies"')
+    expect(baseline).not.toContain('CREATE TABLE "Company"')
+  })
+
+  it('e defensiva para bancos que ja possuem o schema criado por db push', () => {
+    expect(baseline).toContain('WHEN duplicate_object THEN NULL')
+    expect(baseline).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "companies_document_key"')
+    expect(baseline).toContain('CREATE INDEX IF NOT EXISTS "idx_users_company_role"')
+  })
+
+  it('cria as chaves estrangeiras exigidas pelas relacoes do Prisma', () => {
+    expect(baseline).toContain('"users_company_id_fkey"')
+    expect(baseline).toContain('"reservations_chair_id_fkey"')
+    expect(baseline).toContain('"commissions_reservation_id_fkey"')
+    expect(baseline).toContain('"delivery_photos_delivery_id_fkey"')
+  })
+
+  it('so remove objetos legados quando estao vazios, sem excluir dados existentes', () => {
+    expect(baseline).toContain('to_regclass')
+    expect(baseline).toContain('legacy_rows = 0')
+    // Nenhum DROP fora do bloco protegido por contagem de linhas.
+    const drops = baseline.match(/DROP TABLE/g) ?? []
+    const guardedDrops = baseline.match(/EXECUTE format\('DROP TABLE %I CASCADE', legacy_table\)/g) ?? []
+    expect(drops).toHaveLength(guardedDrops.length)
+    expect(guardedDrops.length).toBeGreaterThan(0)
+    expect(baseline).not.toContain('DELETE FROM')
+    expect(baseline).not.toContain('TRUNCATE')
+  })
+})
+
+describe('migration de baseline reproduz o schema atual', () => {
   it.each(TABLES)('cria a tabela %s', (table) => {
-    expect(baseline).toContain(`CREATE TABLE "${table}"`)
+    expect(baseline).toContain(`CREATE TABLE IF NOT EXISTS "${table}"`)
   })
 
   it('cria exatamente as 15 tabelas do schema', () => {
-    expect(baseline.match(/CREATE TABLE "/g)).toHaveLength(15)
+    expect(baseline.match(/CREATE TABLE IF NOT EXISTS "/g)).toHaveLength(15)
   })
 
   it.each(Object.keys(ENUMS))('cria o enum %s com todos os valores', (name) => {
@@ -98,6 +142,11 @@ describe('migration inicial reproduz o schema atual', () => {
     expect(baseline).not.toContain('"totalAmount"')
   })
 
+  it('nao altera nem remove colunas com dados existentes', () => {
+    expect(baseline).not.toMatch(/ALTER COLUMN/i)
+    expect(baseline).not.toMatch(/DROP COLUMN/i)
+  })
+
   it('usa UUID e snake_case alinhados ao Prisma Client', () => {
     expect(baseline).toContain('"company_id" UUID NOT NULL')
     expect(baseline).toContain('"updated_at" TIMESTAMPTZ(6) NOT NULL')
@@ -106,7 +155,7 @@ describe('migration inicial reproduz o schema atual', () => {
 
 describe('constraints de integridade versionadas', () => {
   it('permite no maximo uma cobranca ativa por reserva (AUD-FIN-06)', () => {
-    expect(hardening).toContain('CREATE UNIQUE INDEX "uq_financial_active_charge_reservation"')
+    expect(hardening).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "uq_financial_active_charge_reservation"')
     expect(hardening).toMatch(/ON "financial_transactions" \("reservation_id"\)/)
     expect(hardening).toContain("'pending', 'processing', 'paid'")
     expect(hardening).toContain("'charge'")
@@ -114,23 +163,25 @@ describe('constraints de integridade versionadas', () => {
 
   it('garante uma comissao por reserva no banco e no schema (AUD-BE-06)', () => {
     expect(hardening).toMatch(
-      /CREATE UNIQUE INDEX "uq_commissions_reservation"\s+ON "commissions" \("reservation_id"\)/,
+      /CREATE UNIQUE INDEX IF NOT EXISTS "uq_commissions_reservation"\s+ON "commissions" \("reservation_id"\)/,
     )
     expect(schema).toContain('@unique(map: "uq_commissions_reservation")')
   })
 
   it('torna referral_code unico entre parceiros ativos (AUD-BE-11)', () => {
-    expect(hardening).toContain('CREATE UNIQUE INDEX "uq_partners_referral_code_active"')
+    expect(hardening).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "uq_partners_referral_code_active"')
     expect(hardening).toMatch(/ON "partners" \("referral_code"\)\s+WHERE "deleted_at" IS NULL/)
   })
 
   it('materializa CPF por empresa e codigo de poltrona por empresa entre registros ativos', () => {
-    expect(hardening).toContain('CREATE UNIQUE INDEX "uq_clients_company_cpf_active"')
-    expect(hardening).toContain('CREATE UNIQUE INDEX "uq_chairs_company_code_active"')
+    expect(hardening).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "uq_clients_company_cpf_active"')
+    expect(hardening).toContain('CREATE UNIQUE INDEX IF NOT EXISTS "uq_chairs_company_code_active"')
   })
 
   it('mantem user_id de parceiro globalmente unico (recadastro por reativacao)', () => {
-    expect(baseline).toContain('CREATE UNIQUE INDEX "partners_user_id_key" ON "partners"("user_id")')
+    expect(baseline).toContain(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "partners_user_id_key" ON "partners"("user_id")',
+    )
     expect(hardening).not.toContain('DROP CONSTRAINT "partners_user_id_key"')
   })
 
@@ -139,12 +190,12 @@ describe('constraints de integridade versionadas', () => {
   })
 
   it('materializa o token de tentativa de cobranca (AUD-FIN-01)', () => {
-    expect(chargeLifecycle).toContain('ADD COLUMN "charge_attempt_id" VARCHAR(64)')
+    expect(chargeLifecycle).toContain('ADD COLUMN IF NOT EXISTS "charge_attempt_id" VARCHAR(64)')
     expect(schema).toContain('charge_attempt_id')
   })
 
   it('materializa o vinculo do cliente Asaas com o cadastro local (AUD-FIN-05)', () => {
-    expect(asaasScope).toContain('ADD COLUMN "asaas_customer_id" VARCHAR(64)')
+    expect(asaasScope).toContain('ADD COLUMN IF NOT EXISTS "asaas_customer_id" VARCHAR(64)')
     expect(schema).toContain('asaas_customer_id')
   })
 })

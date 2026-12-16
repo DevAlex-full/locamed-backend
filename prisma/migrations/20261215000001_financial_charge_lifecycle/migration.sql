@@ -8,8 +8,10 @@
 -- existente e alterado ou removido.
 -- =============================================================================
 
+-- IF NOT EXISTS: a coluna e o indice podem ja existir em bancos criado por
+-- `prisma db push`; a migration precisa ser reexecutavel sem falhar.
 ALTER TABLE "financial_transactions"
-    ADD COLUMN "charge_attempt_id" VARCHAR(64);
+    ADD COLUMN IF NOT EXISTS "charge_attempt_id" VARCHAR(64);
 
-CREATE INDEX "idx_financial_charge_attempt"
+CREATE INDEX IF NOT EXISTS "idx_financial_charge_attempt"
     ON "financial_transactions" ("charge_attempt_id");
