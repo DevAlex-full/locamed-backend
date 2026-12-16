@@ -1,8 +1,36 @@
 import { jwtVerify, errors as JoseErrors } from 'jose'
 import { type FastifyRequest, type FastifyReply } from 'fastify'
 import { SUPABASE_JWKS, SUPABASE_JWT_ISSUER, type SupabaseJWTPayload } from '@/config/jwt'
+import { prisma } from '@/config/database'
 import { UserRoles, type UserRole } from '@/shared/types/common'
 import { UnauthorizedError } from '@/shared/errors'
+
+// Conta do usuario no banco (AUD-SEC-01): e a fonte de verdade do papel, do
+// tenant e da situacao (ativo/removido) da conta e da empresa.
+export interface AccountRecord {
+  id: string
+  company_id: string
+  role: UserRole
+  active: boolean
+  deleted_at: Date | null
+  company: { id: string; active: boolean }
+}
+
+export type AccountResolver = (userId: string) => Promise<AccountRecord | null>
+
+// Sem cache de proposito: a revogacao precisa valer na requisicao seguinte.
+const resolveAccount: AccountResolver = async (userId) =>
+  prisma.user.findFirst({
+    where: { id: userId },
+    select: {
+      id: true,
+      company_id: true,
+      role: true,
+      active: true,
+      deleted_at: true,
+      company: { select: { id: true, active: true } },
+    },
+  })
 
 // =============================================================================
 // Middleware de Autenticacao — JWT ECC (ES256) via JWKS
@@ -135,17 +163,37 @@ export async function authenticate(
     throw new UnauthorizedError('Perfil de acesso desconhecido.')
   }
 
-  // -- 5. Injetar usuario autenticado no request ------------------------------
+  // -- 5. Resolver a conta vigente no banco -----------------------------------
   //
-  // A partir daqui, qualquer handler ou hook subsequente pode acessar
-  // request.user com seguranca — companyId e role sao garantidos.
+  // O JWT prova a identidade, mas papel, tenant e revogacao mudam depois da
+  // emissao do token. Consultar a conta a cada requisicao faz a desativacao do
+  // usuario/empresa e a mudanca de papel valerem imediatamente.
+  const account = await resolveAccount(userId)
+
+  if (!account || !account.active || account.deleted_at || !account.company.active) {
+    request.log.warn(
+      {
+        reqId: request.id,
+        userId,
+        accountFound: Boolean(account),
+        accountActive: account?.active ?? false,
+        accountDeleted: Boolean(account?.deleted_at),
+        companyActive: account?.company.active ?? false,
+      },
+      'JWT valido rejeitado: conta inexistente, removida ou inativa',
+    )
+
+    throw new UnauthorizedError('Conta inativa ou nao autorizada. Faca login novamente.')
+  }
+
+  // -- 6. Injetar usuario autenticado no request ------------------------------
   //
-  // companyId e injetado em TODAS as queries Prisma nos repositories
-  // para garantir o isolamento multi-tenant (ADR-003).
+  // Papel e tenant SEMPRE vem do banco. companyId e injetado em TODAS as
+  // queries Prisma nos repositories para o isolamento multi-tenant (ADR-003).
   request.user = {
     id:        userId,
-    companyId,
-    role:      role as UserRole,
+    companyId: account.company_id,
+    role:      account.role,
     email,
   }
 }

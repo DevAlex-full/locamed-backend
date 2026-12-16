@@ -74,6 +74,11 @@ export class PartnerService {
       action: 'UPDATE',
       entity: 'Partner',
       entityId: id,
+      // Preserva a taxa anterior quando houver reajuste comercial.
+      oldValues:
+        data.commission_rate !== undefined
+          ? { commission_rate: existing.commission_rate }
+          : undefined,
       newValues: data,
     })
 

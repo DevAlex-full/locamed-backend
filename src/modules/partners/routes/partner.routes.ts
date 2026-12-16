@@ -30,13 +30,7 @@ export const partnerRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
     {
       preHandler: [
         authenticate,
-        authorize([
-          UserRoles.SUPER_ADMIN,
-          UserRoles.ADMIN,
-          UserRoles.OPERATOR,
-          UserRoles.MEDICAL_PARTNER,
-          UserRoles.CLINIC_PARTNER,
-        ]),
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
       ],
     },
     async (request, reply) => {
@@ -52,7 +46,12 @@ export const partnerRoutes: FastifyPluginCallback = (fastify, _opts, done) => {
 
   fastify.get(
     '/',
-    { preHandler: [authenticate] },
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
     async (request, reply) => {
       const query = ListPartnerQuerySchema.parse(request.query)
       const result = await service.listPartners(request.user!.companyId, query)

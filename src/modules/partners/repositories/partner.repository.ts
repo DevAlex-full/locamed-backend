@@ -1,6 +1,7 @@
 import { Prisma, type Partner, type PrismaClient } from '@prisma/client'
 import { buildScopedWhere } from '@/shared/utils/filters'
 import type { CreatePartnerData, PartnerDto, UpdatePartnerData } from '../partner.schema'
+import { DEFAULT_COMMISSION_RATE } from '../partner.schema'
 
 // =============================================================================
 // Repositorio de parceiros
@@ -44,7 +45,7 @@ export class PartnerRepository {
         type: data.type,
         specialty: data.specialty,
         referral_code: data.referral_code,
-        commission_rate: new Prisma.Decimal(data.commission_rate),
+        commission_rate: new Prisma.Decimal(DEFAULT_COMMISSION_RATE),
         active: data.active ?? true,
       },
     })

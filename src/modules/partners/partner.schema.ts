@@ -8,16 +8,36 @@ import { z } from 'zod'
 // vinculado ao usuario autenticado e a empresa dele.
 // =============================================================================
 
-export const CreatePartnerSchema = z.object({
-  name: z.string().min(2, 'Nome e obrigatorio').max(255),
-  type: z.enum(['medical', 'clinic']),
-  specialty: z.string().max(255).optional(),
-  referral_code: z.string().min(3, 'Codigo de indicacao e obrigatorio').max(50),
-  commission_rate: z.coerce.number().min(0).max(100),
-  active: z.boolean().optional(),
-})
+// Taxa padrao aplicada pelo servidor na criacao do parceiro (AUD-BE-01).
+// O parceiro nao escolhe a propria taxa: ela so muda por ajuste administrativo.
+export const DEFAULT_COMMISSION_RATE = 10
 
-export const UpdatePartnerSchema = CreatePartnerSchema.partial()
+// Teto global de comissao por parceiro enquanto nao houver politica por plano.
+export const MAX_COMMISSION_RATE = 30
+
+export const CreatePartnerSchema = z
+  .object({
+    name: z.string().min(2, 'Nome e obrigatorio').max(255),
+    type: z.enum(['medical', 'clinic']),
+    specialty: z.string().max(255).optional(),
+    referral_code: z.string().min(3, 'Codigo de indicacao e obrigatorio').max(50),
+    active: z.boolean().optional(),
+  })
+  .strict()
+
+export const UpdatePartnerSchema = z
+  .object({
+    name: z.string().min(2, 'Nome e obrigatorio').max(255).optional(),
+    type: z.enum(['medical', 'clinic']).optional(),
+    specialty: z.string().max(255).optional(),
+    referral_code: z.string().min(3, 'Codigo de indicacao e obrigatorio').max(50).optional(),
+    commission_rate: z.coerce
+      .number()
+      .min(0)
+      .max(MAX_COMMISSION_RATE, `A taxa de comissao nao pode exceder ${MAX_COMMISSION_RATE}%`),
+    active: z.boolean().optional(),
+  })
+  .strict()
 
 export type CreatePartnerData = z.infer<typeof CreatePartnerSchema>
 export type UpdatePartnerData = z.infer<typeof UpdatePartnerSchema>

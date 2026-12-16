@@ -45,7 +45,12 @@ export const commissionRoutes: FastifyPluginCallback = (fastify, _opts, done) =>
 
   fastify.get(
     '/',
-    { preHandler: [authenticate] },
+    {
+      preHandler: [
+        authenticate,
+        authorize([UserRoles.SUPER_ADMIN, UserRoles.ADMIN, UserRoles.OPERATOR]),
+      ],
+    },
     async (request, reply) => {
       const query = ListCommissionQuerySchema.parse(request.query)
       const result = await service.listByCompany(request.user!.companyId, query)

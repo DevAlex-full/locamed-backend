@@ -51,6 +51,15 @@ const envSchema = z.object({
     .string()
     .min(1, 'SUPABASE_SERVICE_ROLE_KEY e obrigatoria'),
 
+  // -- Frontend ---------------------------------------------------------------
+  // URL publica do frontend, usada no link de redefinicao de senha enviado
+  // pelo Supabase Auth. O owner configura o valor de producao; o valor padrao
+  // cobre o ambiente local de desenvolvimento sem exigir alteracao de .env.
+  FRONTEND_URL: z
+    .string()
+    .url('FRONTEND_URL deve ser uma URL valida')
+    .default('http://localhost:5173'),
+
   // -- Seguranca --------------------------------------------------------------
   // Lista de origens permitidas no CORS (separadas por virgula, sem espacos).
   CORS_ORIGINS: z

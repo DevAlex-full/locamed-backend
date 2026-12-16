@@ -31,16 +31,26 @@ const record: Partner = {
   updated_at: new Date('2026-12-10T12:00:00.000Z'),
 }
 
+// AUD-BE-01: a taxa NAO entra no payload de criacao — o backend aplica o
+// percentual padrao e so o administrador a altera depois, via update.
 const createInput = {
   name: 'Dra. Helena Duarte',
   type: 'medical' as const,
   specialty: 'Fisiatria',
   referral_code: 'HEL-2026',
-  commission_rate: 12.5,
 }
 
-function makeClient() {
-  const delegate = {
+interface PartnerDelegate {
+  create: ReturnType<typeof vi.fn>
+  findFirst: ReturnType<typeof vi.fn>
+  findMany: ReturnType<typeof vi.fn>
+  count: ReturnType<typeof vi.fn>
+  update: ReturnType<typeof vi.fn>
+  updateMany: ReturnType<typeof vi.fn>
+}
+
+function makeClient(): { client: PrismaClient; delegate: PartnerDelegate } {
+  const delegate: PartnerDelegate = {
     create: vi.fn(),
     findFirst: vi.fn(),
     findMany: vi.fn(),
@@ -58,7 +68,9 @@ describe('PartnerRepository', () => {
   let repository: PartnerRepository
 
   beforeEach(() => {
-    ;({ client, delegate } = makeClient())
+    const setup = makeClient()
+    client = setup.client
+    delegate = setup.delegate
     repository = new PartnerRepository(client)
   })
 
@@ -66,11 +78,17 @@ describe('PartnerRepository', () => {
     delegate.create.mockResolvedValue(record)
 
     const dto = await repository.create(companyId, userId, createInput)
+    const createArgs = delegate.create.mock.calls[0][0] as {
+      data: Prisma.PartnerUncheckedCreateInput
+    }
+    const rate = createArgs.data.commission_rate as Prisma.Decimal
 
     expect(dto.commission_rate).toBe('12.50')
-    expect(delegate.create.mock.calls[0][0].data.company_id).toBe(companyId)
-    expect(delegate.create.mock.calls[0][0].data.user_id).toBe(userId)
-    expect(delegate.create.mock.calls[0][0].data.commission_rate).toBeInstanceOf(Prisma.Decimal)
+    expect(createArgs.data.company_id).toBe(companyId)
+    expect(createArgs.data.user_id).toBe(userId)
+    expect(rate).toBeInstanceOf(Prisma.Decimal)
+    // AUD-BE-01: o percentual vem do padrao do backend, nunca do payload.
+    expect(rate.toFixed(2)).toBe('10.00')
   })
 
   it('busca por id sempre com o tenant', async () => {
@@ -89,10 +107,15 @@ describe('PartnerRepository', () => {
       repository.update(partnerId, 'outra-empresa', { commission_rate: 20 }),
     ).resolves.toBeNull()
 
-    const call = delegate.updateMany.mock.calls[0][0]
+    const call = delegate.updateMany.mock.calls[0][0] as {
+      where: Prisma.PartnerWhereInput
+      data: Prisma.PartnerUncheckedUpdateManyInput
+    }
+    const rate = call.data.commission_rate as Prisma.Decimal
+
     expect(call.where).toEqual({ id: partnerId, company_id: 'outra-empresa' })
-    expect(call.data.commission_rate).toBeInstanceOf(Prisma.Decimal)
-    expect(call.data.commission_rate.toFixed(2)).toBe('20.00')
+    expect(rate).toBeInstanceOf(Prisma.Decimal)
+    expect(rate.toFixed(2)).toBe('20.00')
   })
 
   it('aplica o tenant e ignora company_id vindo dos filtros na listagem', async () => {
@@ -108,10 +131,11 @@ describe('PartnerRepository', () => {
 
     expect(result.total).toBe(1)
     expect(result.data[0].commission_rate).toBe('12.50')
-    const where = delegate.findMany.mock.calls[0][0].where
-    expect(where.company_id).toBe(companyId)
-    expect(where.active).toBe(true)
-    expect(where.type).toBe('medical')
+    const listArgs = delegate.findMany.mock.calls[0][0] as Prisma.PartnerFindManyArgs
+
+    expect(listArgs.where?.company_id).toBe(companyId)
+    expect(listArgs.where?.active).toBe(true)
+    expect(listArgs.where?.type).toBe('medical')
   })
 
   it('aplica o tenant tambem no soft delete', async () => {
@@ -119,7 +143,11 @@ describe('PartnerRepository', () => {
 
     await repository.softDelete(partnerId, companyId)
 
-    const call = delegate.updateMany.mock.calls[0][0]
+    const call = delegate.updateMany.mock.calls[0][0] as {
+      where: Prisma.PartnerWhereInput
+      data: Prisma.PartnerUncheckedUpdateManyInput
+    }
+
     expect(call.where).toEqual({ id: partnerId, company_id: companyId })
     expect(call.data.active).toBe(false)
     expect(call.data.deleted_at).toBeInstanceOf(Date)

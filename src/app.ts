@@ -12,6 +12,7 @@ import { multipartPlugin } from '@/shared/plugins/multipart'
 import { auditRoutes } from '@/modules/audit/audit.routes'
 import { meRoutes, userRoutes } from '@/modules/users/users.routes'
 import { registrationRoutes } from '@/modules/registration/registration.routes'
+import { passwordRoutes } from '@/modules/password/password.routes'
 import { companyRoutes } from '@/modules/companies/companies.routes'
 import { clientRoutes } from '@/modules/clients/clients.routes'
 import { chairRoutes } from '@/modules/chairs/chairs.routes'
@@ -106,6 +107,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await app.register(auditRoutes,   { prefix: '/audit' })
   await app.register(registrationRoutes, { prefix: '/auth' })
+  await app.register(passwordRoutes, { prefix: '/auth' })
   await app.register(meRoutes)
   await app.register(userRoutes,    { prefix: '/users' })
   await app.register(companyRoutes, { prefix: '/companies' })
